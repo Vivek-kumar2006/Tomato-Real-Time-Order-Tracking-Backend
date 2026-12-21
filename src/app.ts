@@ -1,0 +1,54 @@
+import express,{type ErrorRequestHandler} from 'express'
+import {randomUUID} from 'node:crypto'
+import {z} from 'zod'
+import swagger from 'swagger-ui-express'
+import {guard,issue,fail} from './auth.js'
+import {roles,type Role} from './roles.js'
+import {spec} from './docs.js'
+
+const count=z.number().int().min(0).max(1000)
+const input=z.object({
+  riders:count, restaurants:count, customers:count,
+  near:z.object({lat:z.number().min(-90).max(90),lng:z.number().min(-180).max(180)}).strict(),
+  rider_capacity:z.number().int().min(1).max(100).default(2)
+}).strict()
+export type Actor={id:string,role:Role,lat:number,lng:number,capacity:number|null}
+
+export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Promise<void>){
+  const app=express()
+  app.disable('x-powered-by')
+  app.get('/health',(_,res)=>{res.json({status:'ok'})})
+  const document=spec(enabled)
+  app.get('/openapi.json',(_,res)=>{res.json(document)})
+  app.use('/docs',swagger.serve,swagger.setup(document))
+  app.get('/api/me',guard(secret,roles),(_,res)=>{res.json(res.locals.actor)})
+
+  if(enabled) app.post('/api/eval/actors',express.json({limit:'16kb'}),async(req,res)=>{
+    const parsed=input.safeParse(req.body)
+    if(!parsed.success) return fail(res,400,'INVALID_INPUT',parsed.error.issues[0].message)
+    const data=parsed.data
+    const rows:Actor[]=[]
+    function group(role:Exclude<Role,'admin'>,size:number){
+      return Array.from({length:size},()=>{
+        const id=randomUUID()
+        const capacity=role==='rider'?data.rider_capacity:null
+        rows.push({id,role,capacity,...data.near})
+        return {id,token:issue(secret,id,role),...(capacity===null?{}:{capacity})}
+      })
+    }
+    const result={riders:group('rider',data.riders),restaurants:group('restaurant',data.restaurants),
+      customers:group('customer',data.customers)}
+    if(rows.length) await save(rows)
+    res.set('Cache-Control','no-store').json(result)
+  })
+  app.use((_,res)=>fail(res,404,'NOT_FOUND','Route not found'))
+  const errors:ErrorRequestHandler=(err,_,res,next)=>{
+    if(res.headersSent) return next(err)
+    if(err.status===413) return fail(res,413,'TOO_LARGE','Body exceeds 16 KB')
+    if(err.status===415) return fail(res,415,'UNSUPPORTED','Unsupported encoding')
+    if(err.status===400) return fail(res,400,'INVALID_INPUT','Invalid request body')
+    fail(res,500,'INTERNAL','Request failed')
+  }
+  app.use(errors)
+  return app
+}

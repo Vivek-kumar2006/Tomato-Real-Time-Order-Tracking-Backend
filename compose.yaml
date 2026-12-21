@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: localonly
+      POSTGRES_DB: tomato
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "tomato"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  keygen:
+    image: node:22-bookworm
+    volumes: ["keys:/keys"]
+    command: ["sh","-ec","umask 077; test -s /keys/jwt || openssl rand -hex 32 > /keys/jwt; chown node /keys/jwt"]
+  api:
+    build: .
+    volumes: ["keys:/keys:ro"]
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      DATABASE_URL: postgresql://tomato:localonly@postgres:5432/tomato
+      REDIS_URL: redis://redis:6379
+      ENABLE_EVAL: "${ENABLE_EVAL:-true}"
+      JWT_SECRET: "${JWT_SECRET:-}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      keygen:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+volumes:
+  data:
+  keys:
