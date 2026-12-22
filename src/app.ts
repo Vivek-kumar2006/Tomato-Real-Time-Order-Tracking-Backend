@@ -1,3 +1,6 @@
+import type {PrismaClient} from '@prisma/client'
+import {orders} from './orders.js'
+import {payments} from './payments.js'
 import express,{type ErrorRequestHandler} from 'express'
 import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
@@ -14,7 +17,7 @@ const input=z.object({
 }).strict()
 export type Actor={id:string,role:Role,lat:number,lng:number,capacity:number|null}
 
-export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Promise<void>){
+export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Promise<void>,services?:{db:PrismaClient,webhookSecret:string}){
   const app=express()
   app.disable('x-powered-by')
   app.get('/health',(_,res)=>{res.json({status:'ok'})})
@@ -41,6 +44,10 @@ export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Pro
     if(rows.length) await save(rows)
     res.set('Cache-Control','no-store').json(result)
   })
+  if(services){
+    app.use('/api/payments',payments(services.db,services.webhookSecret))
+    app.use('/api/orders',orders(services.db,secret))
+  }
   app.use((_,res)=>fail(res,404,'NOT_FOUND','Route not found'))
   const errors:ErrorRequestHandler=(err,_,res,next)=>{
     if(res.headersSent) return next(err)

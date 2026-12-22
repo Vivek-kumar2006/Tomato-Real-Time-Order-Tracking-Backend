@@ -17,5 +17,75 @@ model Actor {
   capacity Int?
   lat Float
   lng Float
+  purchases Order[] @relation("customer")
+  sales Order[] @relation("restaurant")
+  deliveries Order[] @relation("rider")
   createdAt DateTime @default(now())
+}
+
+enum Status {
+  PLACED
+  ACCEPTED
+  READY
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+}
+
+model Order {
+  id String @id @default(uuid()) @db.Uuid
+  customerId String @db.Uuid
+  restaurantId String @db.Uuid
+  riderId String? @db.Uuid
+  customer Actor @relation("customer", fields:[customerId], references:[id], onDelete:Restrict)
+  restaurant Actor @relation("restaurant", fields:[restaurantId], references:[id], onDelete:Restrict)
+  rider Actor? @relation("rider", fields:[riderId], references:[id], onDelete:Restrict)
+  total Int
+  dropoff Json
+  status Status @default(PLACED)
+  paidAt DateTime?
+  createdAt DateTime @default(now())
+  events OrderEvent[]
+  payments PaymentEvent[]
+  jobs Outbox[]
+  @@index([customerId])
+  @@index([riderId,status])
+}
+
+model IdempotencyKey {
+  customerId String @db.Uuid
+  key String @db.VarChar(255)
+  requestHash String
+  response Json?
+  code Int?
+  @@id([customerId,key])
+}
+
+model OrderEvent {
+  id Int @id @default(autoincrement())
+  orderId String @db.Uuid
+  order Order @relation(fields:[orderId], references:[id], onDelete:Restrict)
+  actorId String @db.Uuid
+  status Status
+  at DateTime @default(now())
+  @@unique([orderId,status])
+}
+
+model PaymentEvent {
+  id String @id
+  orderId String @db.Uuid
+  order Order @relation(fields:[orderId], references:[id], onDelete:Restrict)
+  amount Int
+  applied Boolean @default(false)
+  at DateTime @default(now())
+  @@index([orderId])
+}
+
+model Outbox {
+  id Int @id @default(autoincrement())
+  orderId String @db.Uuid
+  order Order @relation(fields:[orderId], references:[id], onDelete:Restrict)
+  type String
+  publishedAt DateTime?
+  @@unique([orderId,type])
 }

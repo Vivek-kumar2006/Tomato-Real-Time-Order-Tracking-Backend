@@ -1,0 +1,35 @@
+CREATE TYPE "Status" AS ENUM ('PLACED','ACCEPTED','READY','PICKED_UP','DELIVERED','CANCELLED');
+CREATE TABLE "Order" (
+  id UUID PRIMARY KEY,
+  "customerId" UUID NOT NULL REFERENCES "Actor"(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  "restaurantId" UUID NOT NULL REFERENCES "Actor"(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  "riderId" UUID REFERENCES "Actor"(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  total INT NOT NULL CHECK(total>0),
+  dropoff JSONB NOT NULL,
+  status "Status" NOT NULL DEFAULT 'PLACED',
+  "paidAt" TIMESTAMP(3),
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CHECK(status IN ('PLACED','CANCELLED') OR "paidAt" IS NOT NULL),
+  CHECK(status NOT IN ('PICKED_UP','DELIVERED') OR "riderId" IS NOT NULL)
+);
+CREATE INDEX "Order_customerId_idx" ON "Order"("customerId");
+CREATE INDEX "Order_riderId_status_idx" ON "Order"("riderId",status);
+CREATE TABLE "IdempotencyKey" (
+  "customerId" UUID NOT NULL, key VARCHAR(255) NOT NULL, "requestHash" TEXT NOT NULL,
+  response JSONB, code INT, PRIMARY KEY("customerId",key)
+);
+CREATE TABLE "OrderEvent" (
+  id SERIAL PRIMARY KEY, "orderId" UUID NOT NULL REFERENCES "Order"(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  "actorId" UUID NOT NULL, status "Status" NOT NULL, at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE("orderId",status)
+);
+CREATE TABLE "PaymentEvent" (
+  id TEXT PRIMARY KEY, "orderId" UUID NOT NULL REFERENCES "Order"(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  amount INT NOT NULL, applied BOOLEAN NOT NULL DEFAULT false, at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX "PaymentEvent_orderId_idx" ON "PaymentEvent"("orderId");
+CREATE UNIQUE INDEX one_applied_payment ON "PaymentEvent"("orderId") WHERE applied;
+CREATE TABLE "Outbox" (
+  id SERIAL PRIMARY KEY, "orderId" UUID NOT NULL REFERENCES "Order"(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  type TEXT NOT NULL, "publishedAt" TIMESTAMP(3), UNIQUE("orderId",type)
+);
