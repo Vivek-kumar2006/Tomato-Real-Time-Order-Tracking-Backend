@@ -87,6 +87,8 @@ export function orders(db:PrismaClient,secret:string){
     const order=await db.order.findUnique({where:{id}})
     if(!order) return fail(res,404,'NOT_FOUND','Unknown order')
     if(!owns(order,actor)) return fail(res,403,'FORBIDDEN','Order belongs to someone else')
+    if(status==='CANCELLED'&&actor.role==='customer'&&order.status!=='PLACED')
+      return fail(res,409,'CANCELLATION_CLOSED','Customers can only cancel before acceptance')
     const permitted=transitions[order.status][status]
     if(!permitted) return fail(res,409,'INVALID_TRANSITION','Transition unavailable')
     if(!permitted.includes(actor.role)) return fail(res,403,'FORBIDDEN','Role cannot make this change')

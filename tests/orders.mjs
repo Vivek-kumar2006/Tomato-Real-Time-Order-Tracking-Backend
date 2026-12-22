@@ -36,6 +36,7 @@ try {
   await change('ACCEPTED',409)
   await change('READY',409)
   await change('ACCEPTED',403,r2)
+  await change('CANCELLED',403,c2)
   console.log('50 parallel creates, key scoping, ownership and payment gate passed')
 
   const event=(amount=50000,id=first.id)=>({id:randomUUID(),type:'payment.succeeded',data:{order_id:id,amount}})
@@ -84,4 +85,3 @@ try {
   assert.equal(after.events[1].status,after.status)
   console.log('Concurrent acceptance and cancellation produced exactly one transition')
 } finally {await db.$disconnect()}
-
