@@ -68,8 +68,9 @@ export function orders(db:PrismaClient,secret:string){
     res.status(result.code).json(result.response)
   })
   router.get('/:id',guard(secret,roles),async(req,res)=>{
-    if(!uuid.safeParse(req.params.id).success) return fail(res,400,'INVALID_INPUT','Expected order UUID')
-    const order=await db.order.findUnique({where:{id:req.params.id},include:{
+    const parsedId=uuid.safeParse(req.params.id)
+    if(!parsedId.success) return fail(res,400,'INVALID_INPUT','Expected order UUID')
+    const order=await db.order.findUnique({where:{id:parsedId.data},include:{
       events:{select:{status:true,at:true},orderBy:{id:'asc'}}
     }})
     if(!order) return fail(res,404,'NOT_FOUND','Unknown order')
@@ -79,8 +80,9 @@ export function orders(db:PrismaClient,secret:string){
   router.post('/:id/status',guard(secret,['restaurant','customer','rider']),json({limit:'16kb'}),async(req,res)=>{
     const actor:{id:string,role:Role}=res.locals.actor
     const input=change.safeParse(req.body)
-    const id=req.params.id
-    if(!input.success||!uuid.safeParse(id).success) return fail(res,400,'INVALID_INPUT','Expected order UUID and status')
+    const parsedId=uuid.safeParse(req.params.id)
+    if(!input.success||!parsedId.success) return fail(res,400,'INVALID_INPUT','Expected order UUID and status')
+    const id=parsedId.data
     const status=input.data.status
     const order=await db.order.findUnique({where:{id}})
     if(!order) return fail(res,404,'NOT_FOUND','Unknown order')

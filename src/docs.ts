@@ -22,11 +22,36 @@ const create={
     restaurants:list(obj(actor)),customers:list(obj(actor))
   }))},default:error}
 }
+const security=[{bearer:[]}]
+const id={type:'string',format:'uuid'}
+const orderId={in:'path',name:'id',required:true,schema:id}
+const money={type:'integer',minimum:1,maximum:2147483647,description:'Paise'}
+const status={type:'string',enum:['PLACED','ACCEPTED','READY','PICKED_UP','DELIVERED','CANCELLED']}
+const point=obj({lat:{type:'number',minimum:-90,maximum:90},lng:{type:'number',minimum:-180,maximum:180}})
+const fields={id,status,total:money,customer_id:id,restaurant_id:id,rider_id:{...id,nullable:true},
+  dropoff:point,payment_status:{type:'string',enum:['PENDING','PAID']},created_at:{type:'string',format:'date-time'}}
+const success=(schema:unknown)=>({...response,content:json(schema)})
+const body=(schema:unknown)=>({required:true,content:json(schema)})
+const orderPaths={
+  '/api/orders':{post:{summary:'Create or replay checkout',security,
+    parameters:[{name:'Idempotency-Key',in:'header',required:true,schema:{...str,minLength:1,maxLength:255}}],
+    requestBody:body(obj({restaurant_id:id,total:money,dropoff:point},['restaurant_id','total'])),
+    responses:{201:success(obj(fields)),409:error,default:error}}},
+  '/api/orders/{id}':{get:{summary:'Read order and timeline',security,parameters:[orderId],
+    responses:{200:success(obj({...fields,events:list(obj({status,at:{type:'string',format:'date-time'}}))})),default:error}}},
+  '/api/orders/{id}/status':{post:{summary:'Advance or cancel an order',security,parameters:[orderId],
+    requestBody:body(obj({status})),responses:{200:success(obj(fields)),403:error,409:error,default:error}}},
+  '/api/payments/webhook':{post:{summary:'Receive payment confirmation',
+    parameters:[{in:'header',name:'X-Signature',required:true,schema:str,description:'t=<seconds>,v1=<hex HMAC-SHA256 of timestamp, dot and raw body>'}],
+    requestBody:body(obj({id:str,type:{type:'string',enum:['payment.succeeded']},data:obj({order_id:id,amount:money})})),
+    responses:{200:success(obj({result:str})),400:error,422:error,default:error}}}
+}
 export function spec(enabled:boolean){
   return {
-    openapi:'3.0.3',info:{title:'Tomato Live',version:'0.1.0'},
+    openapi:'3.0.3',info:{title:'Tomato Live',version:'0.2.0'},
     components:{securitySchemes:{bearer:{type:'http',scheme:'bearer',bearerFormat:'JWT'}}},
     paths:{
+      ...orderPaths,
       '/health':{get:{summary:'Liveness',responses:{200:{...response,content:json(obj({status:str}))}}}},
       '/api/me':{get:{summary:'Check token',security:[{bearer:[]}],
         responses:{200:{...response,content:json(obj({id:str,role:str}))},401:error}}},

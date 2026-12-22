@@ -1,39 +1,30 @@
-# Tomato Live design
+# Tomato Live · Day 2
 
-## Implemented boundary
+## Boundaries
 
-Express serves GET /health (process liveness), /docs and /openapi.json. POST /api/eval/actors validates counts, coordinates and capacity before a single atomic Prisma batch. All actors start at the supplied point. A seed coordinate is not a rider heartbeat. GET /api/me returns the verified subject and role.
+src/app.ts mounts the Day 1 actor hook, health, Swagger and JWT middleware. src/orders.ts handles checkout and lifecycle. src/payments.ts owns the raw signed webhook. src/server.ts validates configuration and connects Prisma. All HTTP errors use the same error.code and error.message envelope. JWT verification establishes identity before protected handlers check ownership.
 
-The guard verifies signature, issuer, audience, expiry and claim types before any protected handler runs. Centralizing the role check keeps permission rules consistent across routes. Future handlers must also check resource ownership. The same response helper formats routing, validation, parser, authentication and unexpected errors as `{"error":{"code":"UNAUTHORIZED","message":"A valid bearer token is required"}}`. Missing or invalid credentials yield 401 and insufficient permissions yield 403.
+## Storage and invariants
 
-## Data model
-
-| Table | Keys and purpose |
+| Table | Purpose |
 |---|---|
-| Actor (implemented) | UUID, role, seed lat/lng, capacity required only for riders, createdAt |
-| orders | id, customer_id, restaurant_id, nullable rider_id, status, total in paise, paid_at, dropoff |
-| order_events | order_id, sequence, status, actor_id, time |
-| idempotency | unique customer_id + key, request hash, HTTP status and response |
-| payment_events | provider event ID primary key, order_id, amount |
-| offers | id, order_id, rider_id, state, expires_at, partial unique open offer per order |
-| outbox | durable job ID, event, payload, published_at |
+| Actor | UUID, role, seed coordinates, capacity for riders |
+| Order | Customer, restaurant, optional rider, total in paise, dropoff, current status, paidAt |
+| IdempotencyKey | Customer and key form the primary key. The request hash, HTTP code and body survive retries. |
+| OrderEvent | One row per lifecycle state reached. The sequence ID orders the timeline. |
+| PaymentEvent | Unique provider ID and a partial unique index limiting applied payments to one per order |
+| Outbox | One durable ORDER_READY record per order |
 
-## Planned API and state machine
+## Decisions
 
-- POST /api/orders creates PLACED. A retry with the same customer, key and payload replays the original response. Changed payload returns 409. Persist key, order and response together to survive concurrent retries.
-- POST /api/payments/webhook verifies the timestamp and signature over raw bytes. Deduplicate event IDs and check amount before marking paid in one transaction.
-- POST /api/orders/:id/status permits restaurant ACCEPTED after payment, then READY. Only the assigned rider can advance READY to PICKED_UP and then DELIVERED. Assume customer cancellation from PLACED and restaurant cancellation from PLACED or ACCEPTED. CANCELLED and DELIVERED are terminal. Guard updates on prior status and append events atomically.
-- POST /api/riders/:id/location updates Redis GEO and last-seen sorted set using server time. Filter at query time when age reaches 60 seconds. Prune stale entries asynchronously.
-- GET /api/riders/:id/offers lists unexpired offers. POST /api/riders/:id/offers/:offerId/accept claims one.
-- GET /api/orders/:id returns id, status and total. GET /api/orders/:id/track streams SSE with initial snapshot, status, location and ETA based on remaining route distance.
-- POST /api/support/ask calls ownership-scoped order and timeline tools. Report unavailable data explicitly and classify observed delays for ops.
+1. A checkout uses the customer JWT subject and a client key. Zod produces fields in schema order before hashing. A unique insertion inside the transaction arbitrates concurrent claims. Under PostgreSQL Read Committed a losing insert can read the winner in its next query. A different hash yields 409. The winner commits the order, PLACED event and response together. Keys are retained throughout evaluation. A new checkout needs a new key.
+2. The mock provider authenticates bytes. JSON parsing can alter spaces and property ordering. Verify HMAC on the timestamp, period and raw Buffer before parsing. Check the header shape before constant-time comparison of equal-length bytes. Reject timestamps more than 300 seconds away in either direction. This tolerance is an assumption.
+3. Validate the event and amount, then reserve the provider ID and conditionally set paidAt together. Duplicate deliveries return 200 without a second effect. A conflicting event ID yields 409. A different ID for a paid order is recorded without applying a second payment. Late payment on a cancelled order leaves it cancelled and flags reconciliation in the response. Refund automation is out of scope.
+4. Assume payment unlocks restaurant acceptance. Payment alone leaves the order PLACED. The owning restaurant advances PLACED to ACCEPTED to READY. The assigned rider advances READY to PICKED_UP to DELIVERED. Assume customers can cancel their own PLACED orders and restaurants can cancel PLACED or ACCEPTED orders. CANCELLED and DELIVERED are terminal.
+5. A conditional update checks the previously read state and ownership again. Only the winning transition appends history. READY writes the outbox in the same transaction so a future relay can retry queue publication after a crash.
 
-## Decisions and invariants for later milestones
+## Future dispatch and tracking
 
-1. A single rider_id on orders plus a conditional claim prevents two assignments. Require READY and no existing rider.
-2. Serialize claims on the rider row before counting active assigned READY and PICKED_UP orders. Reject at capacity. Use a consistent lock order across writers.
-3. Allow only the transitions above. Payment success alone leaves status PLACED until restaurant acceptance.
-4. A unique provider event ID makes payment effects happen once even after retries.
-5. Each offer lasts 30 seconds. Recheck database wall time after locking. Reject expired claims even if the timeout job runs late.
+A relay will publish jobs to BullMQ. The worker must select nearby riders from Redis GEO with pings less than 60 seconds old. Expire offers at 30 seconds using database time even if timeout processing runs late. Serialize capacity checks on the rider row and claim only READY orders without riders. Count assigned READY and PICKED_UP orders toward capacity. No dispatch in HTTP. A seeded coordinate is not a heartbeat.
 
-READY writes an outbox record in the same transaction. A relay enqueues BullMQ jobs for a separate worker, keeping dispatch outside HTTP. Select nearest fresh riders within a configurable radius, retry the next candidate on expiry and recheck capacity on acceptance. Redis accelerates lookups while PostgreSQL owns assignments. Redis is provisioned only on Day 1.
+Planned routes include POST /api/riders/:id/location, GET /api/riders/:id/offers, POST /api/riders/:id/offers/:offerId/accept, GET /api/orders/:id/track (SSE) and POST /api/support/ask. Tracking will publish ETA and location. Support will use ownership-scoped order and timeline tools.

@@ -72,4 +72,16 @@ try {
   await send(event(50000,other.id))
   assert.equal((await call('/orders/'+other.id,c.token)).status,'CANCELLED')
   console.log('Raw signatures, concurrent replay, amount, history, cancellation and outbox passed')
+  const concurrent=await create(randomUUID())
+  await send(event(50000,concurrent.id))
+  const racePath='/orders/'+concurrent.id
+  const results=await Promise.all([[c,'CANCELLED'],[r,'ACCEPTED']].map(([actor,status])=>
+    fetch(base+racePath+'/status',{method:'POST',headers:{Authorization:'Bearer '+actor.token,
+      'Content-Type':'application/json'},body:JSON.stringify({status})})))
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409])
+  const after=await call(racePath,c.token)
+  assert.equal(after.events.length,2)
+  assert.equal(after.events[1].status,after.status)
+  console.log('Concurrent acceptance and cancellation produced exactly one transition')
 } finally {await db.$disconnect()}
+
