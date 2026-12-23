@@ -48,10 +48,18 @@ const orderPaths={
 }
 export function spec(enabled:boolean){
   return {
-    openapi:'3.0.3',info:{title:'Tomato Live',version:'0.2.0'},
+    openapi:'3.0.3',info:{title:'Tomato Live',version:'0.3.0'},
     components:{securitySchemes:{bearer:{type:'http',scheme:'bearer',bearerFormat:'JWT'}}},
     paths:{
       ...orderPaths,
+      '/api/riders/{id}/location':{post:{
+        summary:'Update your location every five seconds',security,parameters:[orderId],
+        requestBody:body(obj({lat:{type:'number',minimum:-85.05112878,maximum:85.05112878},lng:{type:'number',minimum:-180,maximum:180}})),
+        responses:{200:success(obj({ok:{type:'boolean'}})),400:error,403:error,503:error,default:error}}},
+      '/api/riders/{id}/online':{post:{
+        summary:'Set your availability. A fresh ping is still required.',security,parameters:[orderId],
+        requestBody:body(obj({online:{type:'boolean'}})),
+        responses:{200:success(obj({online:{type:'boolean'}})),default:error}}},
       '/health':{get:{summary:'Liveness',responses:{200:{...response,content:json(obj({status:str}))}}}},
       '/api/me':{get:{summary:'Check token',security:[{bearer:[]}],
         responses:{200:{...response,content:json(obj({id:str,role:str}))},401:error}}},

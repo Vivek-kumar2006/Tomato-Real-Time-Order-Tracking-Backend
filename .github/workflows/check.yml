@@ -10,5 +10,7 @@ jobs:
       - run: docker compose up --build --wait --wait-timeout 150
       - run: docker compose exec -T api node tests/smoke.mjs
       - run: docker compose exec -T api node tests/orders.mjs
+      - run: docker compose exec -T api node tests/locations.mjs
+      - run: docker compose exec -T api node tests/pings.mjs
       - if: failure()
         run: docker compose logs api

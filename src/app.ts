@@ -1,6 +1,7 @@
 import type {PrismaClient} from '@prisma/client'
 import {orders} from './orders.js'
 import {payments} from './payments.js'
+import {riderRoutes,type Locations} from './locations.js'
 import express,{type ErrorRequestHandler} from 'express'
 import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
@@ -17,7 +18,7 @@ const input=z.object({
 }).strict()
 export type Actor={id:string,role:Role,lat:number,lng:number,capacity:number|null}
 
-export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Promise<void>,services?:{db:PrismaClient,webhookSecret:string}){
+export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Promise<void>,services?:{db:PrismaClient,webhookSecret:string,locations:Locations}){
   const app=express()
   app.disable('x-powered-by')
   app.get('/health',(_,res)=>{res.json({status:'ok'})})
@@ -45,6 +46,7 @@ export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Pro
     res.set('Cache-Control','no-store').json(result)
   })
   if(services){
+    app.use('/api/riders',riderRoutes(services.locations,secret))
     app.use('/api/payments',payments(services.db,services.webhookSecret))
     app.use('/api/orders',orders(services.db,secret))
   }

@@ -1,3 +1,5 @@
+import {Redis} from 'ioredis'
+import {Locations} from './locations.js'
 import {PrismaClient} from '@prisma/client'
 import {z} from 'zod'
 import {createApp} from './app.js'
@@ -14,10 +16,14 @@ if(!env.success) throw Error('Check configuration: '+Object.keys(env.error.flatt
 const config=env.data
 const db=new PrismaClient()
 await db.$connect()
+const redis=new Redis(config.REDIS_URL,{enableOfflineQueue:false,maxRetriesPerRequest:1,commandTimeout:2500,lazyConnect:true})
+redis.on('error',()=>console.warn('Location Redis unavailable'))
+await redis.connect()
+const locations=new Locations(redis)
 const app=createApp(config.JWT_SECRET,config.ENABLE_EVAL==='true',async rows=>{
   await db.$transaction([db.actor.createMany({data:rows})])
-},{db,webhookSecret:config.WEBHOOK_SECRET})
+},{db,locations,webhookSecret:config.WEBHOOK_SECRET})
 const server=app.listen(config.PORT,()=>console.log('Tomato listening on',config.PORT))
 for(const signal of ['SIGINT','SIGTERM']){
-  process.once(signal,()=>server.close(()=>void db.$disconnect()))
+  process.once(signal,()=>server.close(()=>{redis.disconnect();void db.$disconnect()}))
 }
