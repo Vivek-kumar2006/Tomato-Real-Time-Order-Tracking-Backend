@@ -1,6 +1,6 @@
-# Tomato Live · Day 2
+# Tomato Live · Day 3
 
-Express 5, TypeScript, PostgreSQL and Prisma. Redis is provisioned for dispatch. See [architecture](ARCHITECTURE.md) for invariants and future work.
+Express 5, TypeScript, PostgreSQL and Prisma. Redis tracks rider positions and availability. See [architecture](ARCHITECTURE.md) for invariants and future work.
 
 ## Run and test
 
@@ -45,3 +45,32 @@ Then POST /api/orders/{id}/status with the restaurant token and `{"status":"ACCE
 Compose binds localhost, generates a JWT key in a private volume and uses the public hackathon signing value for mock payments. Never use this shared test value for real money. Outside Compose supply DATABASE_URL, REDIS_URL, JWT_SECRET (32+ high-entropy characters), WEBHOOK_SECRET and optionally PORT (3000). ENABLE_EVAL defaults off outside Compose. Enable only on isolated test deployments. Anyone with access can create actors. Tokens last 24 hours. No admin token is issued by the hook.
 
 For Node 22.17+ development run npm install, npm run build and npm test. Supply environment variables before npm start.
+
+## Rider locations
+
+After creating actors with the PowerShell example above, send a ping every five seconds.
+
+```powershell
+$rider = $a.riders[0]
+$headers = @{Authorization="Bearer $($rider.token)"}
+Invoke-RestMethod "$url/riders/$($rider.id)/location" -Method Post -Headers $headers -ContentType application/json -Body '{"lat":25.25,"lng":86.98}'
+Invoke-RestMethod "$url/riders/$($rider.id)/online" -Method Post -Headers $headers -ContentType application/json -Body '{"online":false}'
+```
+
+Only the rider's own JWT works. POST /api/riders/:id/location accepts numeric latitude within ±85.05112878 and longitude within ±180. A successful write returns 200 with {"ok":true}. POST /api/riders/:id/online with {"online":true} clears the off-duty status. A ping less than 60 seconds old is always required. Actor creation alone never establishes presence.
+
+### Verify locations and measure throughput
+
+Run on an isolated Compose stack with ENABLE_EVAL=true. The benchmark creates test actors and reads global Redis command counters. Other writers can distort the counts.
+
+```sh
+docker compose exec -T api node tests/locations.mjs
+docker compose exec -T api node tests/pings.mjs 4
+docker compose exec -T redis redis-cli INFO commandstats
+```
+
+The location suite uses real Redis with a controlled clock for expiry. The benchmark staggers 100 riders by 50 ms. Each sends four updates on a five-second schedule. PING_REPORT reports client-observed HTTP p95 in milliseconds, elapsed time and before/after command deltas. Two writes per ping are wrapped in MULTI and EXEC, giving four counted commands in one pipelined exchange. The measurement excludes actor creation. It is a short single-host test.
+
+Nearby search stays internal to avoid exposing rider locations. Use locations.nearby({lat:25.25,lng:86.98}, 3000) in a worker for a 3 km search. Results are ordered by distance in metres. Capacity checks and offer selection belong to dispatch.
+
+[CI sample](https://github.com/Vivek-kumar2006/Tomato-Real-Time-Order-Tracking-Backend/actions/runs/51404604127) · 100 riders, 400 successful pings in 19.95 seconds, HTTP p95 2.61 ms, 400 calls each to GEOADD, ZADD, MULTI and EXEC. This measures the local container network, excluding mobile and public internet latency.

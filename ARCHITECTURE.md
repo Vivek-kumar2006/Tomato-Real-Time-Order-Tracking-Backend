@@ -1,4 +1,4 @@
-# Tomato Live · Day 2
+# Tomato Live ┬╖ Day 3
 
 ## Boundaries
 
@@ -27,4 +27,16 @@ src/app.ts mounts the Day 1 actor hook, health, Swagger and JWT middleware. src/
 
 A relay will publish jobs to BullMQ. The worker must select nearby riders from Redis GEO with pings less than 60 seconds old. Expire offers at 30 seconds using database time even if timeout processing runs late. Serialize capacity checks on the rider row and claim only READY orders without riders. Count assigned READY and PICKED_UP orders toward capacity. No dispatch in HTTP. A seeded coordinate is not a heartbeat.
 
-Planned routes include POST /api/riders/:id/location, GET /api/riders/:id/offers, POST /api/riders/:id/offers/:offerId/accept, GET /api/orders/:id/track (SSE) and POST /api/support/ask. Tracking will publish ETA and location. Support will use ownership-scoped order and timeline tools.
+Planned routes include GET /api/riders/:id/offers, POST /api/riders/:id/offers/:offerId/accept, GET /api/orders/:id/track (SSE) and POST /api/support/ask. Tracking will publish ETA and location. Support will use ownership-scoped order and timeline tools.
+
+## Day 3 location storage
+
+The API shares an ioredis client. The location route checks the rider JWT and validates coordinates before sending two writes in a pipelined Redis transaction. GEOADD receives longitude first. ZADD uses server receipt time in milliseconds. The rider UUID identifies both members so updates replace prior values. No SQL, historical inserts or dispatch work occur in the ping handler.
+
+- {tomato:city}:positions stores the latest coordinates.
+- {tomato:city}:last_seen stores the latest heartbeat as a sorted-set score.
+- {tomato:city}:offline is an explicit opt-out set managed by the rider's online endpoint.
+
+The keys share a cluster hash tag. A Lua read runs GEOSEARCH ASC WITHDIST within a positive radius capped at 50 km, checks ZSCORE > now - 60000 and excludes SISMEMBER matches. One script keeps distances and freshness consistent. Stale rows remain stored but disappear from results at exactly 60 seconds. Returning to online status does not refresh the timestamp. Redis is ephemeral in this local deployment. Restarting it clears positions and explicit opt-outs. A production off-duty preference would need persistence.
+
+Two O(log N) writes per ping use O(N) storage for N distinct riders, including stale entries. Search costs grow with density and sorting. The script blocks Redis while examining matches, so keep radii small. If density grows, split keys by city or cell, query neighbouring cells across boundaries, deduplicate and merge by distance. Use a common clock across instances.
