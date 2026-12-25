@@ -1,4 +1,4 @@
-# Tomato Live ┬╖ Day 3
+# Tomato Live ┬╖ Day 4
 
 ## Boundaries
 
@@ -21,13 +21,13 @@ src/app.ts mounts the Day 1 actor hook, health, Swagger and JWT middleware. src/
 2. The mock provider authenticates bytes. JSON parsing can alter spaces and property ordering. Verify HMAC on the timestamp, period and raw Buffer before parsing. Check the header shape before constant-time comparison of equal-length bytes. Reject timestamps more than 300 seconds away in either direction. This tolerance is an assumption.
 3. Validate the event and amount, then reserve the provider ID and conditionally set paidAt together. Duplicate deliveries return 200 without a second effect. A conflicting event ID yields 409. A different ID for a paid order is recorded without applying a second payment. Late payment on a cancelled order leaves it cancelled and flags reconciliation in the response. Refund automation is out of scope.
 4. Assume payment unlocks restaurant acceptance. Payment alone leaves the order PLACED. The owning restaurant advances PLACED to ACCEPTED to READY. The assigned rider advances READY to PICKED_UP to DELIVERED. Assume customers can cancel their own PLACED orders and restaurants can cancel PLACED or ACCEPTED orders. CANCELLED and DELIVERED are terminal.
-5. A conditional update checks the previously read state and ownership again. Only the winning transition appends history. READY writes the outbox in the same transaction so a future relay can retry queue publication after a crash.
+5. A conditional update checks the previously read state and ownership again. Only the winning transition appends history. READY writes the outbox in the same transaction so the relay can retry queue publication after a crash.
 
-## Future dispatch and tracking
+## Dispatch and planned tracking
 
-A relay will publish jobs to BullMQ. The worker must select nearby riders from Redis GEO with pings less than 60 seconds old. Expire offers at 30 seconds using database time even if timeout processing runs late. Serialize capacity checks on the rider row and claim only READY orders without riders. Count assigned READY and PICKED_UP orders toward capacity. No dispatch in HTTP. A seeded coordinate is not a heartbeat.
+[The dispatch relay](DISPATCH.md) publishes jobs to BullMQ. The worker selects nearby riders from Redis GEO with pings less than 60 seconds old. Expire offers at 30 seconds using database time even if timeout processing runs late. Serialize capacity checks on the rider row and claim only READY orders without riders. Count assigned READY and PICKED_UP orders toward capacity. No dispatch in HTTP. A seeded coordinate is not a heartbeat.
 
-Planned routes include GET /api/riders/:id/offers, POST /api/riders/:id/offers/:offerId/accept, GET /api/orders/:id/track (SSE) and POST /api/support/ask. Tracking will publish ETA and location. Support will use ownership-scoped order and timeline tools.
+Planned routes include GET /api/orders/:id/track (SSE) and POST /api/support/ask. Tracking will publish ETA and location. Support will use ownership-scoped order and timeline tools.
 
 ## Day 3 location storage
 

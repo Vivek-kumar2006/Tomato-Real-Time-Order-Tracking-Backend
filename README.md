@@ -1,4 +1,4 @@
-# Tomato Live · Day 3
+# Tomato Live · Day 4
 
 Express 5, TypeScript, PostgreSQL and Prisma. Redis tracks rider positions and availability. See [architecture](ARCHITECTURE.md) for invariants and future work.
 
@@ -38,7 +38,7 @@ The mock checkout accepts a positive integer total in paise from the test client
 
 POST /api/payments/webhook accepts application/json. Use a unique event id, type payment.succeeded and data containing order_id and amount equal to the stored total. X-Signature takes t=<Unix seconds>,v1=<64 hex digits>. Sign the timestamp, dot and exact JSON bytes with HMAC-SHA256. See the send helper in [the integration test](tests/orders.mjs) for a repeatable demonstration. The endpoint uses the signature in place of a user JWT.
 
-Then POST /api/orders/{id}/status with the restaurant token and `{"status":"ACCEPTED"}`, followed by `{"status":"READY"}`. A READY order gets an outbox record. Dispatch, assignment, live tracking and support are future work.
+Then POST /api/orders/{id}/status with the restaurant token and `{"status":"ACCEPTED"}`, followed by `{"status":"READY"}`. A READY order gets an outbox record. A BullMQ worker dispatches it asynchronously. Live tracking and support are future work.
 
 ## Configuration
 
@@ -74,3 +74,21 @@ The location suite uses real Redis with a controlled clock for expiry. The bench
 Nearby search stays internal to avoid exposing rider locations. Use locations.nearby({lat:25.25,lng:86.98}, 3000) in a worker for a 3 km search. Results are ordered by distance in metres. Capacity checks and offer selection belong to dispatch.
 
 [CI sample](https://github.com/Vivek-kumar2006/Tomato-Real-Time-Order-Tracking-Backend/actions/runs/51404604127) · 100 riders, 400 successful pings in 19.95 seconds, HTTP p95 2.61 ms, 400 calls each to GEOADD, ZADD, MULTI and EXEC. This measures the local container network, excluding mobile and public internet latency.
+
+## Dispatch
+
+Start with docker compose up --build --wait. The API process also hosts a BullMQ worker, a 250 ms outbox relay and a 30 s reconciler. Use a dedicated Redis instance with no eviction. See [dispatch decisions](DISPATCH.md).
+
+1. Send the rider's location every five seconds near the restaurant. Make a paid order READY.
+2. Poll GET /api/riders/{id}/offers using that rider's bearer token. Each entry in offers has offer_id and order_id.
+3. Within 30 seconds POST /api/riders/{id}/offers/{offerId}/accept using the same token. No request body is needed. Success returns 200 with offer_id, order_id and rider_id. A closed or late offer or a full rider returns 409. Cross-rider access returns 403.
+4. Confirm rider_id via GET /api/orders/{id}. The assigned rider advances the order to PICKED_UP then DELIVERED.
+
+Run only on an isolated evaluation stack. The test creates paid READY fixtures directly, including five competing offers to force a capacity race, and waits for real expiry.
+
+```sh
+docker compose exec -T api node tests/dispatch.mjs
+docker compose exec -T api node tests/invariants.mjs
+```
+
+Run the Day 3 command-counter benchmark on a fresh stack before creating orders. BullMQ also uses Redis sorted sets and can affect global command counts.

@@ -9,9 +9,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker compose up --build --wait --wait-timeout 150
       - run: docker compose exec -T api node tests/smoke.mjs
-      - run: docker compose exec -T api node tests/orders.mjs
       - run: docker compose exec -T api node tests/locations.mjs
       - run: docker compose exec -T api node tests/pings.mjs
+      - run: docker compose exec -T api node tests/orders.mjs
       - run: docker compose exec -T api node tests/dispatch.mjs
       - run: docker compose exec -T api node tests/invariants.mjs
       - if: failure()
