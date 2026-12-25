@@ -1,3 +1,4 @@
+import {offerRoutes} from './offers.js'
 import type {PrismaClient} from '@prisma/client'
 import {orders} from './orders.js'
 import {payments} from './payments.js'
@@ -46,6 +47,7 @@ export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Pro
     res.set('Cache-Control','no-store').json(result)
   })
   if(services){
+    app.use('/api/riders',offerRoutes(services.db,secret))
     app.use('/api/riders',riderRoutes(services.locations,secret))
     app.use('/api/payments',payments(services.db,services.webhookSecret))
     app.use('/api/orders',orders(services.db,secret))

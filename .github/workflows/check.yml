@@ -12,5 +12,7 @@ jobs:
       - run: docker compose exec -T api node tests/orders.mjs
       - run: docker compose exec -T api node tests/locations.mjs
       - run: docker compose exec -T api node tests/pings.mjs
+      - run: docker compose exec -T api node tests/dispatch.mjs
+      - run: docker compose exec -T api node tests/invariants.mjs
       - if: failure()
         run: docker compose logs api

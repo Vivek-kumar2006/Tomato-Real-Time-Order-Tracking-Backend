@@ -58,6 +58,7 @@ try {
   const next=await until(b,first.id,41000)
   assert.equal((await accept(a,expiring)).status,409)
   assert.equal((await accept(b,next)).status,200)
+  for(let i=0;i<50&&!await db.offer.count({where:{orderId:lost.id}});i++)await wait(200)
   const repaired=await db.offer.count({where:{orderId:lost.id}})
   assert.ok(repaired>0)
   console.log('Nearest, real 30s expiry, late 409, next rider and reconciliation passed')

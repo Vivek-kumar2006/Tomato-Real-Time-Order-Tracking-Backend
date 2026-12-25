@@ -48,10 +48,15 @@ const orderPaths={
 }
 export function spec(enabled:boolean){
   return {
-    openapi:'3.0.3',info:{title:'Tomato Live',version:'0.3.0'},
+    openapi:'3.0.3',info:{title:'Tomato Live',version:'0.4.0'},
     components:{securitySchemes:{bearer:{type:'http',scheme:'bearer',bearerFormat:'JWT'}}},
     paths:{
       ...orderPaths,
+      '/api/riders/{id}/offers':{get:{security,summary:'List your live dispatch offers',parameters:[orderId],
+        responses:{200:success(obj({offers:list(obj({offer_id:id,order_id:id}))})),default:error}}},
+      '/api/riders/{id}/offers/{offerId}/accept':{post:{security,summary:'Claim before the 30 second cutoff',
+        parameters:[orderId,{...orderId,name:'offerId'}],
+        responses:{200:success(obj({offer_id:id,order_id:id,rider_id:id})),403:error,409:error,default:error}}},
       '/api/riders/{id}/location':{post:{
         summary:'Update your location every five seconds',security,parameters:[orderId],
         requestBody:body(obj({lat:{type:'number',minimum:-85.05112878,maximum:85.05112878},lng:{type:'number',minimum:-180,maximum:180}})),

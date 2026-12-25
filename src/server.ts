@@ -1,3 +1,4 @@
+import {startDispatch} from './dispatch.js'
 import {Redis} from 'ioredis'
 import {Locations} from './locations.js'
 import {PrismaClient} from '@prisma/client'
@@ -23,7 +24,8 @@ const locations=new Locations(redis)
 const app=createApp(config.JWT_SECRET,config.ENABLE_EVAL==='true',async rows=>{
   await db.$transaction([db.actor.createMany({data:rows})])
 },{db,locations,webhookSecret:config.WEBHOOK_SECRET})
+const stopDispatch=startDispatch(db,locations,config.REDIS_URL)
 const server=app.listen(config.PORT,()=>console.log('Tomato listening on',config.PORT))
 for(const signal of ['SIGINT','SIGTERM']){
-  process.once(signal,()=>server.close(()=>{redis.disconnect();void db.$disconnect()}))
+  process.once(signal,()=>server.close(async()=>{await stopDispatch();redis.disconnect();await db.$disconnect()}))
 }

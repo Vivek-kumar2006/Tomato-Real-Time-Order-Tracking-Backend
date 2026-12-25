@@ -17,6 +17,7 @@ model Actor {
   capacity Int?
   lat Float
   lng Float
+  offers Offer[]
   purchases Order[] @relation("customer")
   sales Order[] @relation("restaurant")
   deliveries Order[] @relation("rider")
@@ -48,6 +49,7 @@ model Order {
   events OrderEvent[]
   payments PaymentEvent[]
   jobs Outbox[]
+  offers Offer[]
   @@index([customerId])
   @@index([riderId,status])
 }
@@ -88,4 +90,24 @@ model Outbox {
   type String
   publishedAt DateTime?
   @@unique([orderId,type])
+}
+
+enum OfferState {
+  OPEN
+  ACCEPTED
+  EXPIRED
+}
+
+model Offer {
+  id String @id @default(uuid()) @db.Uuid
+  orderId String @db.Uuid
+  riderId String @db.Uuid
+  order Order @relation(fields:[orderId],references:[id],onDelete:Restrict)
+  rider Actor @relation(fields:[riderId],references:[id],onDelete:Restrict)
+  state OfferState @default(OPEN)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime @default(dbgenerated("(clock_timestamp() + interval '30 seconds')")) @db.Timestamptz(3)
+  acceptedAt DateTime? @db.Timestamptz(3)
+  @@index([riderId,state,expiresAt])
+  @@index([orderId,createdAt])
 }
