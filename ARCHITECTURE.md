@@ -1,4 +1,4 @@
-# Tomato Live ┬╖ Day 4
+# Tomato Live ┬╖ Day 5
 
 ## Boundaries
 
@@ -23,11 +23,13 @@ src/app.ts mounts the Day 1 actor hook, health, Swagger and JWT middleware. src/
 4. Assume payment unlocks restaurant acceptance. Payment alone leaves the order PLACED. The owning restaurant advances PLACED to ACCEPTED to READY. The assigned rider advances READY to PICKED_UP to DELIVERED. Assume customers can cancel their own PLACED orders and restaurants can cancel PLACED or ACCEPTED orders. CANCELLED and DELIVERED are terminal.
 5. A conditional update checks the previously read state and ownership again. Only the winning transition appends history. READY writes the outbox in the same transaction so the relay can retry queue publication after a crash.
 
-## Dispatch and planned tracking
+## Dispatch and tracking
 
 [The dispatch relay](DISPATCH.md) publishes jobs to BullMQ. The worker selects nearby riders from Redis GEO with pings less than 60 seconds old. Expire offers at 30 seconds using database time even if timeout processing runs late. Serialize capacity checks on the rider row and claim only READY orders without riders. Count assigned READY and PICKED_UP orders toward capacity. No dispatch in HTTP. A seeded coordinate is not a heartbeat.
 
-Planned routes include GET /api/orders/:id/track (SSE) and POST /api/support/ask. Tracking will publish ETA and location. Support will use ownership-scoped order and timeline tools.
+SSE fits the one-way feed. Riders already publish over HTTP. The single API process maps subscribed orders to clients and riders to active subscriptions. Status and assignment notifications follow commits. Pings fan out without SQL, coalescing movement to one location/ETA pair per second per order stream. Status changes bypass throttling. Close listeners release timers and maps. A restart drops connections. Reconnect reauthorizes and rebuilds from PostgreSQL and Redis with a fresh snapshot instead of replaying ephemeral event IDs. Multiple replicas would need shared pub/sub.
+
+ETA uses haversine metres at 5 m/s plus remaining assumed 15 minutes of prep from placement until READY. Include the pickup leg when assigned before pickup. After pickup use only rider-to-dropoff distance. This excludes road traffic and dispatch waiting time. After 60 seconds of silence an assigned rider's ETA becomes unknown. Delivery reports zero. Support remains planned.
 
 ## Day 3 location storage
 

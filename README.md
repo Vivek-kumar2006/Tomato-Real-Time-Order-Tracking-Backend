@@ -1,4 +1,4 @@
-# Tomato Live · Day 4
+# Tomato Live · Day 5
 
 Express 5, TypeScript, PostgreSQL and Prisma. Redis tracks rider positions and availability. See [architecture](ARCHITECTURE.md) for invariants and future work.
 
@@ -38,7 +38,7 @@ The mock checkout accepts a positive integer total in paise from the test client
 
 POST /api/payments/webhook accepts application/json. Use a unique event id, type payment.succeeded and data containing order_id and amount equal to the stored total. X-Signature takes t=<Unix seconds>,v1=<64 hex digits>. Sign the timestamp, dot and exact JSON bytes with HMAC-SHA256. See the send helper in [the integration test](tests/orders.mjs) for a repeatable demonstration. The endpoint uses the signature in place of a user JWT.
 
-Then POST /api/orders/{id}/status with the restaurant token and `{"status":"ACCEPTED"}`, followed by `{"status":"READY"}`. A READY order gets an outbox record. A BullMQ worker dispatches it asynchronously. Live tracking and support are future work.
+Then POST /api/orders/{id}/status with the restaurant token and `{"status":"ACCEPTED"}`, followed by `{"status":"READY"}`. A READY order gets an outbox record. A BullMQ worker dispatches it asynchronously. Tracking is live via SSE. Support is future work.
 
 ## Configuration
 
@@ -92,3 +92,24 @@ docker compose exec -T api node tests/invariants.mjs
 ```
 
 Run the Day 3 command-counter benchmark on a fresh stack before creating orders. BullMQ also uses Redis sorted sets and can affect global command counts.
+
+## Live tracking
+
+GET /api/orders/{id}/track with the owning customer or admin bearer token. Use curl -N to disable client buffering. Browser EventSource may use ?token= instead. Prefer headers and redact query strings in access logs. Never share the URL containing a token.
+
+- snapshot on connect or reconnect contains id, status, rider_id, location and eta_seconds.
+- status announces state or rider assignment. location carries lat and lng. eta carries eta_seconds, null when unavailable and zero on delivery.
+- Heartbeats are comments every 20 seconds. Stop reconnecting on DELIVERED or CANCELLED. A reconnect gets current state regardless of Last-Event-ID.
+
+## Render deployment and checks
+
+Use render.yaml as a Blueprint with a dedicated PostgreSQL DATABASE_URL including TLS from your database provider. Use a database that will remain available for the full evaluation period. The Blueprint creates a Docker web service and private Redis-compatible Key Value instance. Only use these public test credentials and ENABLE_EVAL on isolated demo data. Free plans offer no uptime guarantee. Keep one API replica.
+
+Run the test against an isolated live deployment using Node 22. It creates evaluation data and completes a real mock checkout. Run the optional second command once with CRON_JOB_API_KEY set privately to create a ten-minute readiness check.
+
+```sh
+node tests/tracking.mjs https://YOUR-DEPLOYMENT
+node scripts/monitor.mjs https://YOUR-DEPLOYMENT
+```
+
+GET /health runs SELECT 1 and Redis PING. A failing dependency returns 503.

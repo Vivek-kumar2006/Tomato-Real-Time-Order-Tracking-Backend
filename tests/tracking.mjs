@@ -6,7 +6,7 @@ const signal=AbortSignal.timeout(45000)
 async function call(path,user,data,headers={},expected=200){
   const r=await fetch(base+path,{signal,method:data?'POST':'GET',
     headers:{'Content-Type':'application/json',...(user?{Authorization:'Bearer '+user.token}:{}),...headers},
-    body:typeof data==='string'?data:JSON.stringify(data)})
+    body:data==null?undefined:typeof data==='string'?data:JSON.stringify(data)})
   assert.equal(r.status,expected,path.split('?')[0])
   return r
 }
