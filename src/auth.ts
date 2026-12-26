@@ -19,8 +19,9 @@ export function guard(secret:string,accepted:readonly Role[]):RequestHandler{
   return (req,res,next)=>{
     const token=/^Bearer (\S+)$/i.exec(req.get('Authorization')??'')?.[1]
     try{
-      const {sub,role}=claims.parse(jwt.verify(token??'',secret,{algorithms:['HS256'],audience,issuer}))
+      const {sub,role,exp}=claims.parse(jwt.verify(token??'',secret,{algorithms:['HS256'],audience,issuer}))
       if(!allowed(role,accepted)) return fail(res,403,'FORBIDDEN','Role not permitted')
+      res.locals.exp=exp
       res.locals.actor={id:sub,role}
     }catch{
       return fail(res,401,'UNAUTHORIZED','A valid bearer token is required')

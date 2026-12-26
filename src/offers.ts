@@ -1,3 +1,4 @@
+import {changed} from './tracking.js'
 import {Router,type RequestHandler} from 'express'
 import {z} from 'zod'
 import {type PrismaClient,Prisma} from '@prisma/client'
@@ -87,6 +88,7 @@ export function offerRoutes(db:PrismaClient,secret:string){
     if(offer.riderId!==res.locals.actor.id)return fail(res,403,'FORBIDDEN','Offer belongs to another rider')
     try {
       await accept(db,offer.orderId,offer.riderId,offer.id)
+      changed(offer.orderId)
       res.json({offer_id:offer.id,order_id:offer.orderId,rider_id:offer.riderId})
     } catch(err){
       if(err instanceof Conflict)return fail(res,409,'OFFER_UNAVAILABLE','Offer closed, expired or capacity reached')

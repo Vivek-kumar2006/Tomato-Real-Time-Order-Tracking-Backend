@@ -1,3 +1,4 @@
+import {changed as notify} from './tracking.js'
 import {createHash} from 'node:crypto'
 import {Router,json} from 'express'
 import type {Order,PrismaClient,Status} from '@prisma/client'
@@ -104,6 +105,7 @@ export function orders(db:PrismaClient,secret:string){
       return tx.order.findUniqueOrThrow({where:{id}})
     })
     if(!changed) return fail(res,409,'ORDER_CHANGED','Refresh the order')
+    notify(id)
     res.json(view(changed))
   })
   return router

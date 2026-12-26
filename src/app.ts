@@ -1,3 +1,5 @@
+import {tracking} from './tracking.js'
+import type {Redis} from 'ioredis'
 import {offerRoutes} from './offers.js'
 import type {PrismaClient} from '@prisma/client'
 import {orders} from './orders.js'
@@ -19,10 +21,15 @@ const input=z.object({
 }).strict()
 export type Actor={id:string,role:Role,lat:number,lng:number,capacity:number|null}
 
-export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Promise<void>,services?:{db:PrismaClient,webhookSecret:string,locations:Locations}){
+export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Promise<void>,services?:{db:PrismaClient,webhookSecret:string,locations:Locations,redis:Redis}){
   const app=express()
   app.disable('x-powered-by')
-  app.get('/health',(_,res)=>{res.json({status:'ok'})})
+  app.get('/health',async(_,res)=>{
+    try{
+      if(services)await Promise.all([services.db.$queryRaw`SELECT 1`,services.redis.ping()])
+      res.json({status:'ok'})
+    }catch{fail(res,503,'UNAVAILABLE','Dependency unavailable')}
+  })
   const document=spec(enabled)
   app.get('/openapi.json',(_,res)=>{res.json(document)})
   app.use('/docs',swagger.serve,swagger.setup(document))
@@ -47,6 +54,7 @@ export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Pro
     res.set('Cache-Control','no-store').json(result)
   })
   if(services){
+    app.use('/api/orders',tracking(services.db,services.redis,services.locations.keys,secret))
     app.use('/api/riders',offerRoutes(services.db,secret))
     app.use('/api/riders',riderRoutes(services.locations,secret))
     app.use('/api/payments',payments(services.db,services.webhookSecret))

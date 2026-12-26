@@ -1,3 +1,4 @@
+import {moved} from './tracking.js'
 import type {Redis} from 'ioredis'
 import {Router,json,type RequestHandler} from 'express'
 import {z} from 'zod'
@@ -40,6 +41,7 @@ export class Locations {
       .zadd(last,this.clock(),id)
       .exec()
     if(!results||results.some(([err])=>err)) throw Error('Location write failed')
+    moved(id,p)
   }
 
   async setOnline(id:string,enabled:boolean){

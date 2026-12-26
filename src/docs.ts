@@ -48,10 +48,13 @@ const orderPaths={
 }
 export function spec(enabled:boolean){
   return {
-    openapi:'3.0.3',info:{title:'Tomato Live',version:'0.4.0'},
+    openapi:'3.0.3',info:{title:'Tomato Live',version:'0.5.0'},
     components:{securitySchemes:{bearer:{type:'http',scheme:'bearer',bearerFormat:'JWT'}}},
     paths:{
       ...orderPaths,
+      '/api/orders/{id}/track':{get:{security,summary:'Owner or admin SSE stream',
+        description:'Snapshot on every connection, then status, location and eta. Heartbeats every 20 seconds. EventSource may pass token in the query.',
+        parameters:[orderId],responses:{200:{description:'Tracking stream',content:{'text/event-stream':{schema:str}}},default:error}}},
       '/api/riders/{id}/offers':{get:{security,summary:'List your live dispatch offers',parameters:[orderId],
         responses:{200:success(obj({offers:list(obj({offer_id:id,order_id:id}))})),default:error}}},
       '/api/riders/{id}/offers/{offerId}/accept':{post:{security,summary:'Claim before the 30 second cutoff',
@@ -65,7 +68,7 @@ export function spec(enabled:boolean){
         summary:'Set your availability. A fresh ping is still required.',security,parameters:[orderId],
         requestBody:body(obj({online:{type:'boolean'}})),
         responses:{200:success(obj({online:{type:'boolean'}})),default:error}}},
-      '/health':{get:{summary:'Liveness',responses:{200:{...response,content:json(obj({status:str}))}}}},
+      '/health':{get:{summary:'PostgreSQL and Redis readiness',responses:{200:{...response,content:json(obj({status:str}))}}}},
       '/api/me':{get:{summary:'Check token',security:[{bearer:[]}],
         responses:{200:{...response,content:json(obj({id:str,role:str}))},401:error}}},
       ...(enabled?{'/api/eval/actors':{post:create}}:{})
