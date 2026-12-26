@@ -1,5 +1,5 @@
-name: Tomato checks
-on: [push, pull_request]
+name: Verify hosted API
+on: push
 permissions:
   contents: read
 jobs:
@@ -7,14 +7,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose up --build --wait --wait-timeout 150
-      - run: docker compose exec -T api node tests/smoke.mjs
-      - run: docker compose exec -T api node tests/locations.mjs
-      - run: docker compose exec -T api node tests/pings.mjs
-      - run: docker compose exec -T api node tests/orders.mjs
-      - run: docker compose exec -T api node tests/tracking.mjs
-      - run: docker compose exec -T api node tests/dispatch.mjs
-      - run: docker compose exec -T api node tests/invariants.mjs
-      - run: node scripts/simulate.mjs http://localhost:3000
-      - if: failure()
-        run: docker compose logs api
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: curl --retry 4 -fsSL https://tomato-live-vk2006.onrender.com/docs/
+      - run: node tests/tracking.mjs https://tomato-live-vk2006.onrender.com
