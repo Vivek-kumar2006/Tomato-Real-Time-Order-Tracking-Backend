@@ -69,6 +69,9 @@ export function spec(enabled:boolean){
         requestBody:body(obj({online:{type:'boolean'}})),
         responses:{200:success(obj({online:{type:'boolean'}})),default:error}}},
       '/health':{get:{summary:'PostgreSQL and Redis readiness',responses:{200:{...response,content:json(obj({status:str}))}}}},
+      '/api/support/ask':{post:{summary:'Ask about status, ETA or delay (owner or admin)',security,
+        requestBody:{required:true,content:json(obj({order_id:id,question:{...str,example:'Why is it late?',maxLength:500}}))},
+        responses:{200:{description:'Grounded answer, status, eta_seconds, delay_reason and timeline'},default:error}}},
       '/api/me':{get:{summary:'Check token',security:[{bearer:[]}],
         responses:{200:{...response,content:json(obj({id:str,role:str}))},401:error}}},
       ...(enabled?{'/api/eval/actors':{post:create}}:{})

@@ -1,4 +1,4 @@
-# Tomato Live · Day 5
+# Tomato Live
 
 Express 5, TypeScript, PostgreSQL and Prisma. Redis tracks rider positions and availability. See [architecture](ARCHITECTURE.md) for invariants and future work.
 
@@ -38,7 +38,7 @@ The mock checkout accepts a positive integer total in paise from the test client
 
 POST /api/payments/webhook accepts application/json. Use a unique event id, type payment.succeeded and data containing order_id and amount equal to the stored total. X-Signature takes t=<Unix seconds>,v1=<64 hex digits>. Sign the timestamp, dot and exact JSON bytes with HMAC-SHA256. See the send helper in [the integration test](tests/orders.mjs) for a repeatable demonstration. The endpoint uses the signature in place of a user JWT.
 
-Then POST /api/orders/{id}/status with the restaurant token and `{"status":"ACCEPTED"}`, followed by `{"status":"READY"}`. A READY order gets an outbox record. A BullMQ worker dispatches it asynchronously. Tracking is live via SSE. Support is future work.
+Then POST /api/orders/{id}/status with the restaurant token and `{"status":"ACCEPTED"}`, followed by `{"status":"READY"}`. A READY order gets an outbox record. A BullMQ worker dispatches it asynchronously. Tracking is live via SSE. 
 
 ## Configuration
 
@@ -113,3 +113,15 @@ node scripts/monitor.mjs https://YOUR-DEPLOYMENT
 ```
 
 GET /health runs SELECT 1 and Redis PING. A failing dependency returns 503.
+
+## Order support
+
+POST /api/support/ask with the owning customer or admin bearer token and JSON
+`{"order_id":"<uuid>","question":"Why is it late?"}`.
+A small local multinomial naive Bayes classifier routes English questions to status, ETA or delay tools. No external model key is needed. Training examples are embedded in src/support.ts. Unrecognized vocabulary returns guidance. Ambiguous phrasing can select the wrong tool. The database lookup enforces ownership before reading rider coordinates. Tool responses use the stored timeline and the same freshness and ETA rules as SSE. The ops field delay_reason identifies the current stage or missing signal. It does not establish lateness, traffic conditions or fault. stage_seconds measures time since the last order status event.
+
+## Reproduce the workload
+
+Run `node scripts/simulate.mjs http://localhost:3000` against a fresh isolated evaluation stack with the default webhook secret or matching WEBHOOK_SECRET. This creates persistent test data. It moves 100 riders approximately every five seconds, pays for 200 orders, checks unique acceptance and capacity, then completes deliveries. Do not run competing simulations in the same radius.
+
+[Live API docs](https://tomato-live-vk2006.onrender.com/docs/) · [Readiness](https://tomato-live-vk2006.onrender.com/health)

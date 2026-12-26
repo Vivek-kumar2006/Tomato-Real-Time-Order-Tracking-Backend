@@ -12,7 +12,7 @@ function metres(a:Point,b:Point){
     Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin((a.lng-b.lng)*rad/2)**2
   return 12742000*Math.asin(Math.sqrt(Math.min(1,h)))
 }
-function eta(o:State,p:Point|null){
+export function eta(o:State,p:Point|null){
   if(o.status==='DELIVERED')return 0
   if(o.status==='CANCELLED'||(o.riderId&&!p))return null
   const dest=o.dropoff as Point

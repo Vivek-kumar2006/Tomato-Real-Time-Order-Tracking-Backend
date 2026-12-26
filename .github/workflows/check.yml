@@ -15,5 +15,6 @@ jobs:
       - run: docker compose exec -T api node tests/tracking.mjs
       - run: docker compose exec -T api node tests/dispatch.mjs
       - run: docker compose exec -T api node tests/invariants.mjs
+      - run: node scripts/simulate.mjs http://localhost:3000
       - if: failure()
         run: docker compose logs api

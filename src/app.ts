@@ -1,3 +1,4 @@
+import {support} from './support.js'
 import {tracking} from './tracking.js'
 import type {Redis} from 'ioredis'
 import {offerRoutes} from './offers.js'
@@ -54,6 +55,8 @@ export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Pro
     res.set('Cache-Control','no-store').json(result)
   })
   if(services){
+    app.use('/api/support',support(services.db,services.redis,services.locations.keys,secret))
+    app.get('/',(_,res)=>{res.redirect('/docs/')})
     app.use('/api/orders',tracking(services.db,services.redis,services.locations.keys,secret))
     app.use('/api/riders',offerRoutes(services.db,secret))
     app.use('/api/riders',riderRoutes(services.locations,secret))

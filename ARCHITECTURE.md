@@ -1,4 +1,4 @@
-# Tomato Live ┬╖ Day 5
+# Tomato Live
 
 ## Boundaries
 
@@ -29,7 +29,7 @@ src/app.ts mounts the Day 1 actor hook, health, Swagger and JWT middleware. src/
 
 SSE fits the one-way feed. Riders already publish over HTTP. The single API process maps subscribed orders to clients and riders to active subscriptions. Status and assignment notifications follow commits. Pings fan out without SQL, coalescing movement to one location/ETA pair per second per order stream. Status changes bypass throttling. Close listeners release timers and maps. A restart drops connections. Reconnect reauthorizes and rebuilds from PostgreSQL and Redis with a fresh snapshot instead of replaying ephemeral event IDs. Multiple replicas would need shared pub/sub.
 
-ETA uses haversine metres at 5 m/s plus remaining assumed 15 minutes of prep from placement until READY. Include the pickup leg when assigned before pickup. After pickup use only rider-to-dropoff distance. This excludes road traffic and dispatch waiting time. After 60 seconds of silence an assigned rider's ETA becomes unknown. Delivery reports zero. Support remains planned.
+ETA uses haversine metres at 5 m/s plus remaining assumed 15 minutes of prep from placement until READY. Include the pickup leg when assigned before pickup. After pickup use only rider-to-dropoff distance. This excludes road traffic and dispatch waiting time. After 60 seconds of silence an assigned rider's ETA becomes unknown. Delivery reports zero. 
 
 ## Day 3 location storage
 
@@ -42,3 +42,15 @@ The API shares an ioredis client. The location route checks the rider JWT and va
 The keys share a cluster hash tag. A Lua read runs GEOSEARCH ASC WITHDIST within a positive radius capped at 50 km, checks ZSCORE > now - 60000 and excludes SISMEMBER matches. One script keeps distances and freshness consistent. Stale rows remain stored but disappear from results at exactly 60 seconds. Returning to online status does not refresh the timestamp. Redis is ephemeral in this local deployment. Restarting it clears positions and explicit opt-outs. A production off-duty preference would need persistence.
 
 Two O(log N) writes per ping use O(N) storage for N distinct riders, including stale entries. Search costs grow with density and sorting. The script blocks Redis while examining matches, so keep radii small. If density grows, split keys by city or cell, query neighbouring cells across boundaries, deduplicate and merge by distance. Use a common clock across instances.
+
+## Order support
+
+POST /api/support/ask with the owning customer or admin bearer token and JSON
+`{"order_id":"<uuid>","question":"Why is it late?"}`.
+A small local multinomial naive Bayes classifier routes English questions to status, ETA or delay tools. No external model key is needed. Training examples are embedded in src/support.ts. Unrecognized vocabulary returns guidance. Ambiguous phrasing can select the wrong tool. The database lookup enforces ownership before reading rider coordinates. Tool responses use the stored timeline and the same freshness and ETA rules as SSE. The ops field delay_reason identifies the current stage or missing signal. It does not establish lateness, traffic conditions or fault. stage_seconds measures time since the last order status event.
+
+## Reproduce the workload
+
+Run `node scripts/simulate.mjs http://localhost:3000` against a fresh isolated evaluation stack with the default webhook secret or matching WEBHOOK_SECRET. This creates persistent test data. It moves 100 riders approximately every five seconds, pays for 200 orders, checks unique acceptance and capacity, then completes deliveries. Do not run competing simulations in the same radius.
+
+[Live API docs](https://tomato-live-vk2006.onrender.com/docs/) · [Readiness](https://tomato-live-vk2006.onrender.com/health)
