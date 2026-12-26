@@ -1,4 +1,4 @@
-import {chooseTool} from './supportRouter.js'
+import {runTools} from './supportRouter.js'
 import {Router,json} from 'express'
 import {z} from 'zod'
 import type {PrismaClient} from '@prisma/client'
@@ -18,8 +18,7 @@ export function support(db:PrismaClient,redis:Redis,keys:string[],secret:string)
       include:{restaurant:{select:{lat:true,lng:true}},events:{select:{status:true,at:true},orderBy:{id:'asc'}}}
     })
     const o=await getOrder()
-    if(!o)return fail(res,404,'NOT_FOUND','Order not found')
-    const intent=await chooseTool(parsed.data.question)
+    if(!o||(actor.role!=='admin'&&o.customerId!==actor.id))return fail(res,404,'NOT_FOUND','Order not found')
     async function getPosition(id:string){
       const [p,seen]=await Promise.all([redis.geopos(keys[0],id),redis.zscore(keys[1],id)])
       return p[0]&&Date.now()-Number(seen)<60000?{lat:Number(p[0][1]),lng:Number(p[0][0])}:null
@@ -33,13 +32,13 @@ export function support(db:PrismaClient,redis:Redis,keys:string[],secret:string)
       o.status==='READY'?'AWAITING_PICKUP':'IN_TRANSIT'
     const elapsed=Math.max(0,Math.floor((Date.now()-(o.events.at(-1)?.at??o.createdAt).getTime())/1000))
     const tools={
-      timeline:()=>o.events.map(e=>e.status+' at '+e.at.toISOString()).join(' → '),
-      status:()=>position?'Rider at '+position.lat.toFixed(5)+', '+position.lng.toFixed(5)+'.':stage.replaceAll('_',' ')+'.',
-      eta:()=>seconds===null?'ETA unavailable.':'Estimated '+Math.ceil(seconds/60)+' minutes remaining.',
-      delay:()=>'Current stage is '+stage.replaceAll('_',' ')+'. Order status unchanged for '+elapsed+' seconds. No confirmed cause of delay.',
-      unknown:()=>'Ask about order status, ETA or delays.'
+      timeline:()=>!o.events.length?'I do not have the order history.':o.events.map(e=>e.status+' at '+e.at.toISOString()).join(' → '),
+      status:()=>closed?'':position?'Rider at '+position.lat.toFixed(5)+', '+position.lng.toFixed(5)+'.':stage.replaceAll('_',' ')+'.',
+      eta:()=>closed?'':seconds===null?'I do not have a current ETA.':'Estimated '+Math.ceil(seconds/60)+' minutes remaining.',
+      delay:()=>closed?'':'Current stage is '+stage.replaceAll('_',' ')+'. Order status unchanged for '+elapsed+' seconds. No confirmed cause of delay.',
+      unknown:()=> 'I do not have that information. Ask about status, ETA, delays or history.'
     }
-    const detail=closed&&intent!=='timeline'?'':tools[intent]()
+    const {intent,detail}=await runTools(parsed.data.question,tools)
     res.json({order_id:o.id,status:o.status,intent,answer:('Order is '+o.status+'. '+detail).trim(),
       eta_seconds:seconds,delay_reason:stage,stage_seconds:elapsed,timeline:o.events})
   })

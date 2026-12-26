@@ -122,7 +122,7 @@ A small local multinomial naive Bayes classifier routes English questions to sta
 
 ### Optional model routing
 
-By default questions stay local. Set GROQ_API_KEY privately in the API environment to send the question text to Groq after ownership verification. Questions may contain user-entered personal information. The service adds no order records or tokens to the prompt. GROQ_MODEL overrides llama-3.3-70b-versatile. One request per question is bounded to 2.5 seconds and 96 output tokens. Only a single known function with empty arguments can run. Failures use the local classifier. Server code supplies every fact and ignores model prose. Test the history tool with “Show the timeline”.
+By default questions stay local. Set GROQ_API_KEY privately in the API environment to send the question text to Groq after ownership verification. Questions may contain user-entered personal information. The service adds no order records or tokens to the prompt. GROQ_MODEL overrides llama-3.3-70b-versatile. The model can request up to three distinct tools, one per round. All rounds share a 2.5 second provider deadline, with 96 output tokens per round. Each function takes empty arguments and closes over one verified order snapshot. The model receives only the tool name and a result availability flag. The API joins the private tool outputs locally. Repeated tools stop the loop. Unknown orders and other customers’ orders both return 404 before contacting the model. Failures use the local classifier. Server code supplies every fact and ignores model prose. Test the history tool with “Show the timeline”.
 
 ## Reproduce the workload
 
