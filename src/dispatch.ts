@@ -21,9 +21,10 @@ export function startDispatch(db:PrismaClient,locations:Locations,url:string){
     const {orderId,attempt}=job.data
     const o=await db.order.findUnique({where:{id:orderId},include:{restaurant:true}})
     if(!o||o.status!=='READY'||o.riderId)return
-    const local=await locations.nearby(o.restaurant,1000)
+    const pickup={lat:o.restaurant.lat,lng:o.restaurant.lng}
+    const local=await locations.nearby(pickup,1000)
     const policy=await policyFor(o.restaurantId,local.map(c=>c.id),attempt)
-    const candidates=policy.searchRadius===1000?local:await locations.nearby(o.restaurant,policy.searchRadius)
+    const candidates=policy.searchRadius===1000?local:await locations.nearby(pickup,policy.searchRadius)
     const result=await makeOffer(db,orderId,candidates.map(c=>c.id),policy)
     if(result===null)return
     const delay=result?Math.max(10,result.expiresAt.getTime()-Date.now()):Math.min(5000,500*(attempt+1))

@@ -68,7 +68,7 @@ export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Pro
       if(actor.role!=='admin'&&actor.id!==parsed.data.toLowerCase())return fail(res,403,'FORBIDDEN','Use your own restaurant')
       const shop=await services.db.actor.findFirst({where:{id:parsed.data,role:'restaurant'}})
       if(!shop)return fail(res,404,'NOT_FOUND','Restaurant missing')
-      const nearby=await services.locations.nearby(shop,1000)
+      const nearby=await services.locations.nearby({lat:shop.lat,lng:shop.lng},1000)
       const stats=await pressure(services.db,shop.id,nearby.map(r=>r.id))
       const surgeOffers=await services.db.offer.count({where:{order:{restaurantId:shop.id},surge:true}})
       res.json({...stats,surge_offers:surgeOffers})
