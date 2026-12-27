@@ -7,24 +7,33 @@ import {support} from '../src/support.js'
 import {runTools} from '../src/supportRouter.js'
 
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs()})
+function responseWith(parts:unknown[]){
+  return Response.json({candidates:[{content:{role:'model',parts}}]})
+}
 function reply(name?:string,args='{}'){
-  return Response.json({choices:[{message:{content:'DELIVERED due to traffic',tool_calls:name?
-    [{type:'function',id:randomUUID(),function:{name,arguments:args}}]:[]}}]})
+  const data={text:'DELIVERED due to traffic'}
+  return responseWith(name?[{functionCall:{id:randomUUID(),name,args:JSON.parse(args)},thoughtSignature:'signed'},data]:[data])
 }
 const actions={status:()=> 'private position',eta:()=> '5 min',timeline:()=> 'history',delay:()=> 'waiting',unknown:()=> 'unknown'}
 it('stops at three calls with one deadline, limits tokens and hides results',async()=>{
   const bodies:any[]=[],signals:unknown[]=[]
-  const result=await runTools('Track my order',actions,'test',async(_,init)=>{
+  const result=await runTools('Track my order',actions,'test',async(url,init)=>{
+    expect(String(url)).toMatch(/^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/.+:generateContent$/)
+    expect(new Headers(init?.headers).get('x-goog-api-key')).toBe('test')
     bodies.push(JSON.parse(String(init?.body)))
     signals.push(init?.signal)
     return reply(['status','eta','timeline','delay'][bodies.length-1])
   })
   expect(result.detail).toBe('private position 5 min history')
   expect(bodies).toHaveLength(3)
-  expect(bodies.every(b=>b.max_tokens===96)).toBe(true)
+  expect(bodies.every(b=>b.generationConfig.maxOutputTokens===256)).toBe(true)
   expect(signals[0]).toBeInstanceOf(AbortSignal)
   expect(new Set(signals).size).toBe(1)
-  expect(bodies[1].messages.at(-1).tool_call_id).toBe(bodies[1].messages.at(-2).tool_calls[0].id)
+  expect(result.provider).toBe('gemini')
+  const history=bodies[1].contents
+  expect(history.at(-2).parts[0].thoughtSignature).toBe('signed')
+  expect(history.at(-1).parts[0].functionResponse.id).toBe(history.at(-2).parts[0].functionCall.id)
+  expect(bodies[0].tools[0].functionDeclarations.map((f:any)=>f.name).sort()).toEqual(['delay','eta','status','timeline'])
   expect(JSON.stringify(bodies)).not.toContain('private position')
 })
 it('rejects model IDs, unknown and inherited names and handles timeout',async()=>{
@@ -44,7 +53,7 @@ function scenario(status:string,tool:string){
   const app=express()
   app.use('/api/support',support({order:{findFirst}} as any,redis as any,['geo','seen'],secret))
   const model=vi.fn().mockResolvedValueOnce(reply(tool)).mockResolvedValueOnce(reply())
-  vi.stubEnv('GROQ_API_KEY','test')
+  vi.stubEnv('GOOGLE_API_KEY','test')
   vi.stubGlobal('fetch',model)
   const ask=(question:string,user=owner,order_id=id)=>request(app).post('/api/support/ask')
     .set('Authorization','Bearer '+issue(secret,user,'customer')).send({order_id,question})
@@ -64,6 +73,7 @@ it('uses the in-flight status despite fabricated model prose',async()=>{
   const {ask,model}=scenario('PICKED_UP','status')
   const {body}=await ask('Where is my order?').expect(200)
   expect(model).toHaveBeenCalledTimes(2)
+  expect(body.provider).toBe('gemini')
   expect(body.answer).toContain('PICKED_UP')
   expect(body.answer).not.toContain('DELIVERED')
   expect(body.eta_seconds).toBeGreaterThan(0)
@@ -75,4 +85,28 @@ it('reports a long wait without inventing a cause',async()=>{
   expect(body.stage_seconds).toBeGreaterThanOrEqual(1800)
   expect(body.delay_reason).toBe('AWAITING_RIDER')
   expect(body.answer).not.toContain('traffic')
+})
+
+it('supports parallel calls without IDs and ignores model prose',async()=>{
+  const send=vi.fn().mockResolvedValueOnce(responseWith([
+    {functionCall:{name:'status',args:{}}},{functionCall:{name:'eta'}}
+  ])).mockResolvedValueOnce(reply())
+  const r=await runTools('Track and estimate',actions,'test',send)
+  expect(r).toEqual({intent:'status',detail:'private position 5 min',provider:'gemini'})
+})
+it('labels fallback for throttling, blocked prompts and text-only replies',async()=>{
+  for(const r of [new Response(null,{status:429}),Response.json({candidates:[]}),reply()]){
+    const answer=await runTools('Where is my order?',actions,'test',async()=>r)
+    expect(answer).toEqual({intent:'status',detail:'private position',provider:'local'})
+  }
+})
+it('does not send the order or bearer token to Google',async()=>{
+  const {ask,model,owner}=scenario('READY','status')
+  const {body}=await ask('Where is my order?').expect(200)
+  for(const [url,init] of model.mock.calls){
+    const sent=JSON.stringify([url,init])
+    expect(sent).not.toContain(owner)
+    expect(sent).not.toContain(body.order_id)
+    expect(sent).not.toContain('Bearer ')
+  }
 })

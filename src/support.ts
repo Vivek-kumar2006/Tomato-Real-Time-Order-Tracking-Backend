@@ -40,8 +40,8 @@ export function support(db:PrismaClient,redis:Redis,keys:string[],secret:string)
       delay:()=>closed?'':'Current stage is '+stage.replaceAll('_',' ')+'. Order status unchanged for '+elapsed+' seconds. No confirmed cause of delay.',
       unknown:()=> 'I do not have that information. Ask about status, ETA, delays or history.'
     }
-    const {intent,detail}=await runTools(parsed.data.question,tools)
-    res.json({order_id:o.id,status:o.status,intent,answer:('Order is '+o.status+'. '+detail).trim(),
+    const {intent,detail,provider}=await runTools(parsed.data.question,tools)
+    res.json({order_id:o.id,status:o.status,intent,provider,answer:('Order is '+o.status+'. '+detail).trim(),
       eta_seconds:seconds,delay_reason:stage,stage_seconds:elapsed,timeline:o.events})
   })
   return router

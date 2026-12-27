@@ -21,6 +21,9 @@ services:
           property: connectionString
       - key: JWT_SECRET
         generateValue: true
+      # Optionally add GOOGLE_API_KEY privately in Render to enable Gemini.
+      - key: GEMINI_MODEL
+        value: gemini-3.1-flash-lite
       - key: ENABLE_EVAL
         value: "true"
       - key: WEBHOOK_SECRET

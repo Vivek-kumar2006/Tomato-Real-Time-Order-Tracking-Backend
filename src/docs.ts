@@ -77,7 +77,7 @@ export function spec(enabled:boolean){
       '/health':{get:{summary:'PostgreSQL and Redis readiness',responses:{200:{...response,content:json(obj({status:str}))}}}},
       '/api/support/ask':{post:{summary:'Ask about status, ETA or delay (owner or admin)',security,
         requestBody:{required:true,content:json(obj({order_id:id,question:{...str,example:'Why is it late?',maxLength:500}}))},
-        responses:{200:{description:'Grounded answer, status, eta_seconds, delay_reason and timeline'},default:error}}},
+        responses:{200:{description:'Grounded answer, status, eta_seconds, delay_reason, timeline and provider (gemini or local). Provider labels tool selection only.'},default:error}}},
       '/api/me':{get:{summary:'Check token',security:[{bearer:[]}],
         responses:{200:{...response,content:json(obj({id:str,role:str}))},401:error}}},
       ...(enabled?{'/api/eval/actors':{post:create}}:{})
