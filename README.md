@@ -68,7 +68,7 @@ Then POST /api/orders/{id}/status with the restaurant token and `{"status":"ACCE
 
 ## Configuration
 
-Compose binds localhost, generates a JWT key in a private volume and uses the public hackathon signing value for mock payments. Never use this shared test value for real money. Outside Compose supply DATABASE_URL, REDIS_URL, JWT_SECRET (32+ high-entropy characters), WEBHOOK_SECRET and optionally PORT (3000). ENABLE_EVAL defaults off outside Compose. Enable only on isolated test deployments. Anyone with access can create actors. Tokens last 24 hours. No admin token is issued by the hook.
+Compose binds localhost, generates a JWT key in a private volume and uses the public hackathon signing value `whsec_aiopen_r2_test` for mock payments. Never use this shared test value for real money. Outside Compose supply DATABASE_URL, REDIS_URL, JWT_SECRET (32+ high-entropy characters), WEBHOOK_SECRET and optionally PORT (3000). ENABLE_EVAL defaults off outside Compose. Enable only on isolated test deployments. Anyone with access can create actors. Tokens last 24 hours. No admin token is issued by the hook.
 
 For Node 22.17+ development run npm install, npm run build and npm test. Supply environment variables before npm start.
 
@@ -158,7 +158,7 @@ By default questions stay local. Set GROQ_API_KEY privately in the API environme
 
 ## Reproduce the workload
 
-Run `node scripts/simulate.mjs http://localhost:3000` against a fresh isolated evaluation stack with the default webhook secret or matching WEBHOOK_SECRET. This creates persistent test data. It moves 100 riders approximately every five seconds, pays for 200 orders, checks unique acceptance and capacity, then completes deliveries. Do not run competing simulations in the same radius.
+Run `node scripts/simulate.mjs http://localhost:3000` against a fresh isolated evaluation stack with the default webhook secret or matching WEBHOOK_SECRET. This creates persistent test data. It moves 100 riders approximately every five seconds, pays for 200 orders, polls for offers concurrently with checkout, counts rejected claims separately, checks unique acceptance and capacity, then completes deliveries. Do not run competing simulations in the same radius.
 
 [Live API docs](https://tomato-live-vk2006.onrender.com/docs/) · [Readiness](https://tomato-live-vk2006.onrender.com/health)
 
