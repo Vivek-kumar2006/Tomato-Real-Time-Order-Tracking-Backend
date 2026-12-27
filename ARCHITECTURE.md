@@ -41,7 +41,7 @@ The API shares an ioredis client. The location route checks the rider JWT and va
 
 The keys share a cluster hash tag. A Lua read runs GEOSEARCH ASC WITHDIST within a positive radius capped at 50 km, checks ZSCORE > now - 60000 and excludes SISMEMBER matches. One script keeps distances and freshness consistent. Stale rows remain stored but disappear from results at exactly 60 seconds. Returning to online status does not refresh the timestamp. Redis is ephemeral in this local deployment. Restarting it clears positions and explicit opt-outs. A production off-duty preference would need persistence.
 
-Two O(log N) writes per ping use O(N) storage for N distinct riders, including stale entries. Search costs grow with density and sorting. The script blocks Redis while examining matches, so keep radii small. If density grows, split keys by city or cell, query neighbouring cells across boundaries, deduplicate and merge by distance. Use a common clock across instances.
+Two O(log N) position and freshness writes per ping plus a constant-time quota check use O(N) storage for N distinct riders, including stale entries. Search costs grow with density and sorting. The script blocks Redis while examining matches, so keep radii small. If density grows, split keys by city or cell, query neighbouring cells across boundaries, deduplicate and merge by distance. Use a common clock across instances.
 
 ## Order support
 
@@ -53,13 +53,25 @@ A small local multinomial naive Bayes classifier routes English questions to sta
 
 By default questions stay local. Set GROQ_API_KEY privately in the API environment to send the question text to Groq after ownership verification. Questions may contain user-entered personal information. The service adds no order records or tokens to the prompt. GROQ_MODEL overrides llama-3.3-70b-versatile. The model can request up to three distinct tools, one per round. All rounds share a 2.5 second provider deadline, with 96 output tokens per round. Each function takes empty arguments and closes over one verified order snapshot. The model receives only the tool name and a result availability flag. The API joins the private tool outputs locally. Repeated tools stop the loop. Unknown orders and other customers’ orders both return 404 before contacting the model. Failures use the local classifier. Server code supplies every fact and ignores model prose. Test the history tool with “Show the timeline”.
 
+## Batching and demand
+
+The worker still ranks eligible riders by pickup distance. Pairing occurs on the second successful claim inside the same transaction, after locking the rider and verifying capacity. Look only at that rider's unbatched READY orders at this pickup. For stops A and B with direct distances a and b, the shorter two-stop route measures min(a,b) + distance(A,B). Reject a gap above 1,500 m or a detour over max(a,b) above 500 m. Choose the smallest detour and break equal-distance ties by order ID. These distances use haversine geometry.
+
+A conditional write skips pairing if another request already picked up the earlier order. A UUID and distinct stop numbers persist on both rows, protected by a check constraint and unique index. The invariant checker audits pair size, restaurant and rider. Delivery sequence is advisory so clients can still advance each order independently. The second stop's ETA uses the first drop-off until that order is delivered. Only the rider route endpoint exposes both stops.
+
+Surge compares unassigned READY orders without a live offer at one restaurant with total spare slots among online riders within 1 km. Subtract active deliveries and unexpired offers per rider, flooring at zero. If demand is at least two and exceeds slots, start at 4 km and double on retries up to 16 km. One worker process shares a pressure calculation per restaurant for one second. The restaurant endpoint samples fresh values. Offer rows retain the actual decision and radius. A stale estimate can change search cost but cannot override eligibility, row locks or the assignment limit. This is a local heuristic. It does not forecast traffic or change prices.
+
+## Admission control
+
+One Redis Lua operation per limited request consumes credits and sets expiry on first use. Keys use verified JWT subjects or a shared evaluation bucket independent of proxy headers. Rejections never extend the deadline. Fixed windows permit boundary bursts. Redis loss can clear counters. Support and provisioning return 503 when quota checks fail. Other limited routes continue to their normal checks, including the Redis dependency for locations. This protects the checkout path from quota-store interruptions. See [quotas](README.md#rate-limits).
+
 ## Failure modes and recovery
 
 | Failure | Behaviour and recovery |
 |---|---|
 | Two riders race, or one rider accepts concurrent orders | Lock the order then the rider. Check active load and conditionally claim before database expiry. Losing claims return 409. |
 | Crash between READY and enqueue | A 250 ms relay reads up to 100 unpublished rows. It marks them published only after enqueue. Repeated jobs recheck state under lock. |
-| Queue lost or delayed | Every 30 seconds reconciliation finds unassigned READY orders without a valid offer. The worker starts at 1 km and can expand to 16 km. Offer expiry uses database time independently of timers. |
+| Queue lost or delayed | Every 30 seconds reconciliation finds unassigned READY orders without a valid offer. The worker starts at 1 km (4 km in surge) and can expand to 16 km. Offer expiry uses database time independently of timers. |
 | Redis restarts | Riders must ping again. Explicit opt-outs can be lost. PostgreSQL retains accepted assignments. A failed location write returns 503. |
 | PostgreSQL unavailable | Readiness fails. Retry checkout using the original key and webhook using the same event ID with a fresh signature. |
 | API sleeps or restarts | Dispatch pauses and open streams disconnect. Reconnect for a new snapshot. No event-by-event replay guarantee. |

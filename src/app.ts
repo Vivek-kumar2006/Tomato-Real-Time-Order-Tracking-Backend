@@ -63,9 +63,10 @@ export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Pro
   if(services){
     app.get('/api/restaurants/:id/dispatch',guard(secret,['restaurant','admin']),limit('pressure',120),async(req,res)=>{
       const actor=res.locals.actor
-      if(!z.string().uuid().safeParse(req.params.id).success)return fail(res,400,'INVALID_INPUT','Expected restaurant UUID')
-      if(actor.role!=='admin'&&actor.id!==req.params.id)return fail(res,403,'FORBIDDEN','Use your own restaurant')
-      const shop=await services.db.actor.findFirst({where:{id:req.params.id,role:'restaurant'}})
+      const parsed=z.string().uuid().safeParse(req.params.id)
+      if(!parsed.success)return fail(res,400,'INVALID_INPUT','Expected restaurant UUID')
+      if(actor.role!=='admin'&&actor.id!==parsed.data.toLowerCase())return fail(res,403,'FORBIDDEN','Use your own restaurant')
+      const shop=await services.db.actor.findFirst({where:{id:parsed.data,role:'restaurant'}})
       if(!shop)return fail(res,404,'NOT_FOUND','Restaurant missing')
       const nearby=await services.locations.nearby(shop,1000)
       const stats=await pressure(services.db,shop.id,nearby.map(r=>r.id))

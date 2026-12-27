@@ -103,15 +103,16 @@ export function orders(db:PrismaClient,secret:string){
       if(!result.count) return null
       await tx.orderEvent.create({data:{orderId:id,status,actorId:actor.id}})
       if(status==='READY') await tx.outbox.create({data:{orderId:id,type:'ORDER_READY'}})
-      return tx.order.findUniqueOrThrow({where:{id}})
+      const updated=await tx.order.findUniqueOrThrow({where:{id}})
+      const next=updated.batchId&&updated.batchStop===1&&status==='DELIVERED'
+        ?await tx.order.findUnique({where:{batchId_batchStop:{batchId:updated.batchId,batchStop:2}},select:{id:true}})
+        :null
+      return {updated,next}
     })
     if(!changed) return fail(res,409,'ORDER_CHANGED','Refresh the order')
     notify(id)
-    if(changed.batchId&&changed.batchStop===1&&status==='DELIVERED'){
-      const next=await db.order.findUnique({where:{batchId_batchStop:{batchId:changed.batchId,batchStop:2}},select:{id:true}})
-      if(next)notify(next.id)
-    }
-    res.json(view(changed))
+    if(changed.next)notify(changed.next.id)
+    res.json(view(changed.updated))
   })
   return router
 }

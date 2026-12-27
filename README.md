@@ -19,6 +19,8 @@ Use JSON and `Authorization: Bearer <token>` unless the access column specifies 
 | POST /api/orders/{id}/status | Authorized actor for transition | Advance or cancel with a status field |
 | POST /api/riders/{id}/location | Same rider | Update lat and lng |
 | POST /api/riders/{id}/online | Same rider | Set online boolean |
+| GET /api/riders/{id}/route | Same rider | Active pickup groups and ordered stops |
+| GET /api/restaurants/{id}/dispatch | Same restaurant or admin | Demand, nearby free slots and surge decisions |
 | GET /api/riders/{id}/offers | Same rider | List active offer_id and order_id pairs |
 | POST /api/riders/{id}/offers/{offerId}/accept | Same rider | Claim before expiry |
 | GET /api/orders/{id}/track | Customer owner or admin | SSE snapshot and updates |
@@ -95,11 +97,11 @@ docker compose exec -T api node tests/pings.mjs 4
 docker compose exec -T redis redis-cli INFO commandstats
 ```
 
-The location suite uses real Redis with a controlled clock for expiry. The benchmark staggers 100 riders by 50 ms. Each sends four updates on a five-second schedule. PING_REPORT reports client-observed HTTP p95 in milliseconds, elapsed time and before/after command deltas. Two writes per ping are wrapped in MULTI and EXEC, giving four counted commands in one pipelined exchange. The measurement excludes actor creation. It is a short single-host test.
+The location suite uses real Redis with a controlled clock for expiry. The benchmark staggers 100 riders by 50 ms. Each sends four updates on a five-second schedule. PING_REPORT reports client-observed HTTP p95 in milliseconds, elapsed time and before/after command deltas. The counters measure GEOADD, ZADD, MULTI and EXEC in the location transaction. A separate Redis quota check runs before each ping and is included in HTTP latency but excluded from these four counters. The measurement excludes actor creation. It is a short single-host test.
 
 Nearby search stays internal to avoid exposing rider locations. Use locations.nearby({lat:25.25,lng:86.98}, 3000) in a worker for a 3 km search. Results are ordered by distance in metres. Capacity checks and offer selection belong to dispatch.
 
-[CI sample](https://github.com/Vivek-kumar2006/Tomato-Real-Time-Order-Tracking-Backend/actions/runs/51404604127) · 100 riders, 400 successful pings in 19.95 seconds, HTTP p95 2.61 ms, 400 calls each to GEOADD, ZADD, MULTI and EXEC. This measures the local container network, excluding mobile and public internet latency.
+[Historical sample before rate limiting](https://github.com/Vivek-kumar2006/Tomato-Real-Time-Order-Tracking-Backend/actions/runs/51404604127) · 100 riders, 400 successful pings in 19.95 seconds, HTTP p95 2.61 ms, 400 calls each to GEOADD, ZADD, MULTI and EXEC. This measures the local container network, excluding mobile and public internet latency.
 
 ## Dispatch
 
@@ -118,6 +120,49 @@ docker compose exec -T api node tests/invariants.mjs
 ```
 
 Run the Day 3 command-counter benchmark on a fresh stack before creating orders. BullMQ also uses Redis sorted sets and can affect global command counts.
+
+## Dispatch bonuses
+
+### Two deliveries on one route
+
+Accept two READY orders at the same restaurant with the same rider before pickup. When the drop-offs are within 1.5 km and the extra journey for the farther customer is at most 500 m, the API creates a shared pickup and recommends the nearer drop-off first. For example, use a pickup at (25, 87) with drop-offs at (25.005, 87) and (25.009, 87.004). Incompatible deliveries stay separate. Each order still needs its own pickup and delivery updates.
+
+```powershell
+Invoke-RestMethod "$url/riders/$($rider.id)/route" -Headers @{Authorization="Bearer $($rider.token)"} | ConvertTo-Json -Depth 8
+```
+
+Each route has a nullable batch_id, pickup with order_ids still awaiting pickup, and stops with order_id, sequence, dropoff and status. Delivered stops disappear. Customers see an ETA accounting for an outstanding earlier stop without receiving another customer's order details.
+
+### Surge-aware search
+
+```powershell
+$shop = $a.restaurants[0]
+Invoke-RestMethod "$url/restaurants/$($shop.id)/dispatch" -Headers @{Authorization="Bearer $($shop.token)"}
+```
+
+The restaurant dashboard endpoint returns waiting, free_slots, surge, initial_radius_m and surge_offers (all-time count of this restaurant's offers made during surge). At least two READY orders without a rider or valid offer, exceeding nearby spare slots, trigger a 4 km initial search instead of 1 km. Nearest-first ordering, the 16 km cap and the 30-second claim deadline still apply.
+
+### Rate limits
+
+Limits use independent 60-second windows per authenticated actor and category across replicas. The public evaluation hook has one shared budget. Its cost is the number of actors requested, with a minimum of 10 credits per call.
+
+| Category | Budget |
+|---|---:|
+| Support | 30 |
+| Location and online status combined | 120 |
+| Offer polling | 1,200 |
+| Offer claims | 240 |
+| Route reads | 180 |
+| Restaurant pressure reads | 120 |
+| Checkout | 600 |
+| Status changes | 1,800 |
+| Evaluation provisioning | 10,000 credits |
+
+Read RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset (seconds). HTTP 429 returns error.code RATE_LIMITED and Retry-After in seconds. Payment webhooks, SSE, order reads, identity, health and documentation are outside these quotas.
+
+### Verify the bonuses
+
+Run `docker compose exec -T api node tests/bonus.mjs` after rebuilding with `docker compose up --build --wait`. The test uses only HTTP. It creates synthetic actors, signs payments, completes four orders, checks owner access, compares ETAs, verifies demand and recovery, and exhausts a test customer's support quota. Use an isolated evaluation deployment.
 
 ## Live tracking
 
