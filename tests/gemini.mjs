@@ -23,6 +23,15 @@ try{
   assert.equal(answer.status,'PLACED')
   assert.ok(answer.answer.includes('PLACED at '+answer.timeline[0].at))
   console.log('Gemini selected timeline and returned the stored event')
+  for(const [question,intent] of [['Where is my order?','status'],['Why is it late?','delay']]){
+    const start=Date.now()
+    const result=await post('support/ask',{order_id:id,question},token)
+    console.log('Support verification',result.provider,result.intent,result.status,Date.now()-start,'ms')
+    assert.equal(result.provider,'gemini')
+    assert.equal(result.intent,intent)
+    assert.equal(result.status,'PLACED')
+    assert.equal(result.delay_reason,'PAYMENT_PENDING')
+  }
 }finally{
   const result=await post('orders/'+id+'/status',{status:'CANCELLED'},token)
   assert.equal(result.status,'CANCELLED')

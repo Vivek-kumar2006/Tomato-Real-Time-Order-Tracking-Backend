@@ -17,7 +17,7 @@ function reply(name?:string,args='{}'){
 const actions={status:()=> 'private position',eta:()=> '5 min',timeline:()=> 'history',delay:()=> 'waiting',unknown:()=> 'unknown'}
 it('stops at three calls with one deadline, limits tokens and hides results',async()=>{
   const bodies:any[]=[],signals:unknown[]=[]
-  const result=await runTools('Track my order',actions,'test',async(url,init)=>{
+  const result=await runTools('Track my order and show ETA and history',actions,'test',async(url,init)=>{
     expect(String(url)).toMatch(/^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/.+:generateContent$/)
     expect(new Headers(init?.headers).get('x-goog-api-key')).toBe('test')
     bodies.push(JSON.parse(String(init?.body)))
@@ -72,7 +72,7 @@ it('rejects another customer before model access',async()=>{
 it('uses the in-flight status despite fabricated model prose',async()=>{
   const {ask,model}=scenario('PICKED_UP','status')
   const {body}=await ask('Where is my order?').expect(200)
-  expect(model).toHaveBeenCalledTimes(2)
+  expect(model).toHaveBeenCalledTimes(1)
   expect(body.provider).toBe('gemini')
   expect(body.answer).toContain('PICKED_UP')
   expect(body.answer).not.toContain('DELIVERED')
@@ -81,7 +81,7 @@ it('uses the in-flight status despite fabricated model prose',async()=>{
 it('reports a long wait without inventing a cause',async()=>{
   const {ask,model}=scenario('READY','delay')
   const {body}=await ask('Why is it late?').expect(200)
-  expect(model).toHaveBeenCalledTimes(2)
+  expect(model).toHaveBeenCalledTimes(1)
   expect(body.stage_seconds).toBeGreaterThanOrEqual(1800)
   expect(body.delay_reason).toBe('AWAITING_RIDER')
   expect(body.answer).not.toContain('traffic')

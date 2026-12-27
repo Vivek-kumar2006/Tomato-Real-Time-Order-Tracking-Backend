@@ -42,6 +42,9 @@ export async function runTools(question:string,actions:Toolset,key=process.env.G
   const url='https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent'
   const signal=AbortSignal.timeout(5000)
   const contents:unknown[]=[{role:'user',parts:[{text:question}]}]
+  // A single question can be rendered as soon as the first tool selection arrives.
+  // Compound questions may need additional rounds. Parallel selections always work.
+  const compound=/\b(and|also|plus|then|aur)\b|[?;]\s*\S/i.test(question)
   const results=new Map<Name,string>()
   const ids=new Set<string>()
   try{
@@ -79,7 +82,7 @@ export async function runTools(question:string,actions:Toolset,key=process.env.G
         replies.push({functionResponse:{name,id,response:{has_result:Boolean(detail)}}})
         if(results.size===3)break
       }
-      if(!replies.length)break
+      if(!replies.length||!compound)break
       // Preserve Gemini's signed model parts unmodified across tool turns.
       // Only acknowledge execution. Neither order data nor tool output is sent.
       contents.push(content,{role:'user',parts:replies})
