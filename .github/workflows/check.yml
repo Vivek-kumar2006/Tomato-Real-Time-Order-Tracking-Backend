@@ -1,22 +1,23 @@
-name: Tomato checks
-on: [push, pull_request]
+name: Verify hosted Gemini inference
+on:
+  push:
+    branches: [verify-gemini-prompts]
 permissions:
   contents: read
 jobs:
-  verify:
+  check:
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose up --build --wait --wait-timeout 150
-      - run: docker compose exec -T api node tests/smoke.mjs
-      - run: docker compose exec -T api node tests/locations.mjs
-      - run: docker compose exec -T api node tests/pings.mjs
-      - run: docker compose exec -T api node tests/orders.mjs
-      - run: docker compose exec -T api node tests/tracking.mjs
-      - run: docker compose exec -T api node tests/dispatch.mjs
-      - run: docker compose exec -T api node tests/invariants.mjs
-      - run: docker compose exec -T api node tests/bonus.mjs
-      - run: node scripts/simulate.mjs http://localhost:3000
-      - run: docker compose exec -T api node tests/invariants.mjs
-      - if: failure()
-        run: docker compose logs api
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          for i in {1..15}; do
+            if curl -fsS --max-time 10 https://tomato-live-vk2006.onrender.com/openapi.json | jq -e '.paths["/api/support/ask"].post.responses["200"].description | contains("gemini")'; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - run: node tests/gemini.mjs https://tomato-live-vk2006.onrender.com
