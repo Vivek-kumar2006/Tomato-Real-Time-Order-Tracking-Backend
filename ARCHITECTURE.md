@@ -2,7 +2,7 @@
 
 ## Boundaries
 
-src/app.ts mounts the Day 1 actor hook, health, Swagger and JWT middleware. src/orders.ts handles checkout and lifecycle. src/payments.ts owns the raw signed webhook. src/server.ts validates configuration and connects Prisma. All HTTP errors use the same error.code and error.message envelope. JWT verification establishes identity before protected handlers check ownership.
+src/app.ts mounts the evaluation actor hook, health, Swagger and JWT middleware. src/orders.ts handles checkout and lifecycle. src/payments.ts owns the raw signed webhook. src/server.ts validates configuration and connects Prisma. All HTTP errors use the same error.code and error.message envelope. JWT verification establishes identity before protected handlers check ownership.
 
 ## Storage and invariants
 
@@ -31,7 +31,7 @@ SSE fits the one-way feed. Riders already publish over HTTP. The single API proc
 
 ETA uses haversine metres at 5 m/s plus remaining assumed 15 minutes of prep from placement until READY. Include the pickup leg when assigned before pickup. After pickup use only rider-to-dropoff distance. This excludes road traffic and dispatch waiting time. After 60 seconds of silence an assigned rider's ETA becomes unknown. Delivery reports zero. 
 
-## Day 3 location storage
+## Rider location storage
 
 The API shares an ioredis client. The location route checks the rider JWT and validates coordinates before sending two writes in a pipelined Redis transaction. GEOADD receives longitude first. ZADD uses server receipt time in milliseconds. The rider UUID identifies both members so updates replace prior values. No SQL, historical inserts or dispatch work occur in the ping handler.
 
@@ -53,8 +53,22 @@ A small local multinomial naive Bayes classifier routes English questions to sta
 
 By default questions stay local. Set GROQ_API_KEY privately in the API environment to send the question text to Groq after ownership verification. Questions may contain user-entered personal information. The service adds no order records or tokens to the prompt. GROQ_MODEL overrides llama-3.3-70b-versatile. The model can request up to three distinct tools, one per round. All rounds share a 2.5 second provider deadline, with 96 output tokens per round. Each function takes empty arguments and closes over one verified order snapshot. The model receives only the tool name and a result availability flag. The API joins the private tool outputs locally. Repeated tools stop the loop. Unknown orders and other customers’ orders both return 404 before contacting the model. Failures use the local classifier. Server code supplies every fact and ignores model prose. Test the history tool with “Show the timeline”.
 
-## Reproduce the workload
+## Failure modes and recovery
 
-Run `node scripts/simulate.mjs http://localhost:3000` against a fresh isolated evaluation stack with the default webhook secret or matching WEBHOOK_SECRET. This creates persistent test data. It moves 100 riders approximately every five seconds, pays for 200 orders, checks unique acceptance and capacity, then completes deliveries. Do not run competing simulations in the same radius.
+| Failure | Behaviour and recovery |
+|---|---|
+| Two riders race, or one rider accepts concurrent orders | Lock the order then the rider. Check active load and conditionally claim before database expiry. Losing claims return 409. |
+| Crash between READY and enqueue | A 250 ms relay reads up to 100 unpublished rows. It marks them published only after enqueue. Repeated jobs recheck state under lock. |
+| Queue lost or delayed | Every 30 seconds reconciliation finds unassigned READY orders without a valid offer. The worker starts at 1 km and can expand to 16 km. Offer expiry uses database time independently of timers. |
+| Redis restarts | Riders must ping again. Explicit opt-outs can be lost. PostgreSQL retains accepted assignments. A failed location write returns 503. |
+| PostgreSQL unavailable | Readiness fails. Retry checkout using the original key and webhook using the same event ID with a fresh signature. |
+| API sleeps or restarts | Dispatch pauses and open streams disconnect. Reconnect for a new snapshot. No event-by-event replay guarantee. |
+| Model times out or emits invalid calls | Local intent selection and server-side facts remain available. |
 
-[Live API docs](https://tomato-live-vk2006.onrender.com/docs/) · [Readiness](https://tomato-live-vk2006.onrender.com/health)
+## Capacity and trade-offs
+
+50,000 orders per day averages about 0.58 checkouts per second. Meal peaks and rider density matter more than that average. At five-second intervals, 100 riders generate about 20 pings per second. Each active stream consumes process memory and a connection. One replica avoids cross-process subscription coordination but shares CPU between HTTP and 12 worker slots.
+
+Scale HTTP and workers separately after adding shared notifications for SSE. Partition dense geo searches by area, measure queue age and database lock waits, and monitor connection pool saturation. A popular rider's claims must still serialize. Archive old history and published outbox rows with a defined retention policy. Continuous polling and readiness probes can keep serverless PostgreSQL active, so track compute hours as well as request counts.
+
+The simulator checks unique acceptance and capacity for 200 orders. It does not certify the 300-order two-minute target. See [run instructions](README.md#reproduce-the-workload).

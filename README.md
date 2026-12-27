@@ -1,10 +1,36 @@
 # Tomato Live
 
-Express 5, TypeScript, PostgreSQL and Prisma. Redis tracks rider positions and availability. See [architecture](ARCHITECTURE.md) for invariants and future work.
+[Live API](https://tomato-live-vk2006.onrender.com) · [Swagger](https://tomato-live-vk2006.onrender.com/docs/) · [OpenAPI JSON](https://tomato-live-vk2006.onrender.com/openapi.json) · [Architecture](ARCHITECTURE.md)
+
+Tomato dispatches paid, ready orders to nearby riders and streams delivery progress. One Node.js process runs Express 5, BullMQ and SSE. PostgreSQL owns orders and capacity. Redis handles location and queue traffic.
+
+## API summary
+
+Use JSON and `Authorization: Bearer <token>` unless the access column specifies otherwise. IDs are UUIDs. Amounts are integer paise. Errors use `{"error":{"code":"...","message":"..."}}`.
+
+| Method and path | Access | Result |
+|---|---|---|
+| GET /health | Public | PostgreSQL and Redis readiness, 503 on failure |
+| POST /api/eval/actors | Public when ENABLE_EVAL=true | Provision test identities and JWTs |
+| GET /api/me | Any JWT | Check caller |
+| POST /api/orders | Customer, Idempotency-Key | Create or replay checkout |
+| GET /api/orders/{id} | Order participants or admin | Current order and history |
+| POST /api/payments/webhook | X-Signature | Verify payment on raw bytes |
+| POST /api/orders/{id}/status | Authorized actor for transition | Advance or cancel with a status field |
+| POST /api/riders/{id}/location | Same rider | Update lat and lng |
+| POST /api/riders/{id}/online | Same rider | Set online boolean |
+| GET /api/riders/{id}/offers | Same rider | List active offer_id and order_id pairs |
+| POST /api/riders/{id}/offers/{offerId}/accept | Same rider | Claim before expiry |
+| GET /api/orders/{id}/track | Customer owner or admin | SSE snapshot and updates |
+| POST /api/support/ask | Customer owner or admin | Grounded status, ETA and history |
+
+## Evaluation hooks
+
+The actor request below returns riders (id, token, capacity), restaurants and customers (id, token). Send a location before polling offers. The mock provider signs the exact request body. Use only synthetic data on this public demo. A successful payment unlocks restaurant acceptance and leaves status PLACED.
 
 ## Run and test
 
-Start Docker Desktop in Linux container mode. From the project root run
+Clone this repository and open its root directory. Start Docker Desktop in Linux container mode. From the project root run
 
 ```sh
 docker compose up --build --wait
@@ -54,7 +80,7 @@ After creating actors with the PowerShell example above, send a ping every five 
 $rider = $a.riders[0]
 $headers = @{Authorization="Bearer $($rider.token)"}
 Invoke-RestMethod "$url/riders/$($rider.id)/location" -Method Post -Headers $headers -ContentType application/json -Body '{"lat":25.25,"lng":86.98}'
-Invoke-RestMethod "$url/riders/$($rider.id)/online" -Method Post -Headers $headers -ContentType application/json -Body '{"online":false}'
+Invoke-RestMethod "$url/riders/$($rider.id)/online" -Method Post -Headers $headers -ContentType application/json -Body '{"online":true}'
 ```
 
 Only the rider's own JWT works. POST /api/riders/:id/location accepts numeric latitude within ±85.05112878 and longitude within ±180. A successful write returns 200 with {"ok":true}. POST /api/riders/:id/online with {"online":true} clears the off-duty status. A ping less than 60 seconds old is always required. Actor creation alone never establishes presence.
@@ -95,6 +121,12 @@ Run the Day 3 command-counter benchmark on a fresh stack before creating orders.
 
 ## Live tracking
 
+Open a second PowerShell terminal with the customer token and order URL from checkout, or run this in the same shell before advancing the order elsewhere.
+
+```powershell
+curl.exe -N -H "Authorization: Bearer $($a.customers[0].token)" "$url/orders/$($order.id)/track"
+```
+
 GET /api/orders/{id}/track with the owning customer or admin bearer token. Use curl -N to disable client buffering. Browser EventSource may use ?token= instead. Prefer headers and redact query strings in access logs. Never share the URL containing a token.
 
 - snapshot on connect or reconnect contains id, status, rider_id, location and eta_seconds.
@@ -108,7 +140,7 @@ Use render.yaml as a Blueprint with a dedicated PostgreSQL DATABASE_URL includin
 Run the test against an isolated live deployment using Node 22. It creates evaluation data and completes a real mock checkout. Run the optional second command once with CRON_JOB_API_KEY set privately to create a ten-minute readiness check.
 
 ```sh
-node tests/tracking.mjs https://YOUR-DEPLOYMENT
+node tests/tracking.mjs https://tomato-live-vk2006.onrender.com
 node scripts/monitor.mjs https://YOUR-DEPLOYMENT
 ```
 
@@ -129,3 +161,9 @@ By default questions stay local. Set GROQ_API_KEY privately in the API environme
 Run `node scripts/simulate.mjs http://localhost:3000` against a fresh isolated evaluation stack with the default webhook secret or matching WEBHOOK_SECRET. This creates persistent test data. It moves 100 riders approximately every five seconds, pays for 200 orders, checks unique acceptance and capacity, then completes deliveries. Do not run competing simulations in the same radius.
 
 [Live API docs](https://tomato-live-vk2006.onrender.com/docs/) · [Readiness](https://tomato-live-vk2006.onrender.com/health)
+
+## Evaluation monitoring
+
+[Readiness runs](https://github.com/Vivek-kumar2006/Tomato-Real-Time-Order-Tracking-Backend/actions/workflows/readiness.yml) check the public endpoint at ten-minute intervals during evaluation. The workflow also runs on changes to its own file. It stops probing after January 31, 2027 IST. Scheduling delays, free compute quotas and cold starts can interrupt availability. The cron-job.org script above is an alternative. Avoid running duplicate monitors.
+
+Run `docker compose exec -T api node tests/invariants.mjs` after the local simulator to check persisted assignments. The public simulator checks accepted IDs and capacity through HTTP. It has no direct database access.
