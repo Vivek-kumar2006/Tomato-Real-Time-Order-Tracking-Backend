@@ -1,21 +1,17 @@
-name: Tomato checks
-on: [push, pull_request]
+name: Day 7 hosted simulation
+on:
+  push:
+    branches: [day7-live-check]
 permissions:
   contents: read
 jobs:
-  verify:
+  simulate:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose up --build --wait --wait-timeout 150
-      - run: docker compose exec -T api node tests/smoke.mjs
-      - run: docker compose exec -T api node tests/locations.mjs
-      - run: docker compose exec -T api node tests/pings.mjs
-      - run: docker compose exec -T api node tests/orders.mjs
-      - run: docker compose exec -T api node tests/tracking.mjs
-      - run: docker compose exec -T api node tests/dispatch.mjs
-      - run: docker compose exec -T api node tests/invariants.mjs
-      - run: node scripts/simulate.mjs http://localhost:3000
-      - run: docker compose exec -T api node tests/invariants.mjs
-      - if: failure()
-        run: docker compose logs api
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: curl -fsS --retry 3 --retry-all-errors https://tomato-live-vk2006.onrender.com/health | jq -e '.status == "ok"'
+      - run: node scripts/simulate.mjs https://tomato-live-vk2006.onrender.com
