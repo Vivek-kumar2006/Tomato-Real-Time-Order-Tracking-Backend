@@ -1,25 +1,20 @@
+import {metres,priorStop,type Point} from './routes.js'
 import type {Order,PrismaClient} from '@prisma/client'
 import type {Redis} from 'ioredis'
 import {Router,type Response} from 'express'
 import {z} from 'zod'
 import {guard,fail} from './auth.js'
 
-type Point={lat:number,lng:number}
-type State=Order & {restaurant:Point}
-function metres(a:Point,b:Point){
-  const rad=Math.PI/180
-  const h=Math.sin((a.lat-b.lat)*rad/2)**2+
-    Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin((a.lng-b.lng)*rad/2)**2
-  return 12742000*Math.asin(Math.sqrt(Math.min(1,h)))
-}
+type State=Order & {restaurant:Point,via?:Point|null}
 export function eta(o:State,p:Point|null){
   if(o.status==='DELIVERED')return 0
   if(o.status==='CANCELLED'||(o.riderId&&!p))return null
   const dest=o.dropoff as Point
-  if(o.status==='PICKED_UP')return p?Math.ceil(metres(p,dest)/5):null
+  const leg=(from:Point)=>o.via?metres(from,o.via)+metres(o.via,dest):metres(from,dest)
+  if(o.status==='PICKED_UP')return p?Math.ceil(leg(p)/5):null
   const prep=['PLACED','ACCEPTED'].includes(o.status)
     ?Math.max(0,900-(Date.now()-o.createdAt.getTime())/1000):0
-  return Math.ceil(prep+((p?metres(p,o.restaurant):0)+metres(o.restaurant,dest))/5)
+  return Math.ceil(prep+((p?metres(p,o.restaurant):0)+leg(o.restaurant))/5)
 }
 
 type Listener={refresh:()=>void,move:(p:Point)=>void,close:()=>void}
@@ -44,7 +39,10 @@ export function tracking(db:PrismaClient,redis:Redis,keys:string[],secret:string
     const parsed=z.string().uuid().safeParse(req.params.id)
     if(!parsed.success)return fail(res,400,'INVALID_INPUT','Expected order UUID')
     const id=parsed.data.toLowerCase()
-    const read=()=>db.order.findUniqueOrThrow({where:{id},include:{restaurant:{select:{lat:true,lng:true}}}})
+    const read=async()=>{
+      const o=await db.order.findUniqueOrThrow({where:{id},include:{restaurant:{select:{lat:true,lng:true}}}})
+      return {...o,via:await priorStop(db,o)}
+    }
     const owner=await db.order.findUnique({where:{id},select:{customerId:true}})
     if(!owner)return fail(res,404,'NOT_FOUND','Unknown order')
     if(res.locals.actor.role!=='admin'&&owner.customerId!==res.locals.actor.id)

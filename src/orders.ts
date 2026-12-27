@@ -1,3 +1,4 @@
+import {limit} from './limits.js'
 import {changed as notify} from './tracking.js'
 import {createHash} from 'node:crypto'
 import {Router,json} from 'express'
@@ -31,7 +32,7 @@ function owns(o:Order,a:{role:Role,id:string}){
 
 export function orders(db:PrismaClient,secret:string){
   const router=Router()
-  router.post('/',guard(secret,['customer']),json({limit:'16kb'}),async(req,res)=>{
+  router.post('/',guard(secret,['customer']),limit('checkout',600),json({limit:'16kb'}),async(req,res)=>{
     const key=req.get('Idempotency-Key')
     if(!key || !/^[!-~]{1,255}$/.test(key)) return fail(res,400,'INVALID_KEY','Supply a single Idempotency-Key')
     const parsed=checkout.safeParse(req.body)
@@ -78,7 +79,7 @@ export function orders(db:PrismaClient,secret:string){
     if(!owns(order,res.locals.actor)) return fail(res,403,'FORBIDDEN','Order belongs to someone else')
     res.json({...view(order),events:order.events})
   })
-  router.post('/:id/status',guard(secret,['restaurant','customer','rider']),json({limit:'16kb'}),async(req,res)=>{
+  router.post('/:id/status',guard(secret,['restaurant','customer','rider']),limit('transition',1800),json({limit:'16kb'}),async(req,res)=>{
     const actor:{id:string,role:Role}=res.locals.actor
     const input=change.safeParse(req.body)
     const parsedId=uuid.safeParse(req.params.id)
@@ -106,6 +107,10 @@ export function orders(db:PrismaClient,secret:string){
     })
     if(!changed) return fail(res,409,'ORDER_CHANGED','Refresh the order')
     notify(id)
+    if(changed.batchId&&changed.batchStop===1&&status==='DELIVERED'){
+      const next=await db.order.findUnique({where:{batchId_batchStop:{batchId:changed.batchId,batchStop:2}},select:{id:true}})
+      if(next)notify(next.id)
+    }
     res.json(view(changed))
   })
   return router

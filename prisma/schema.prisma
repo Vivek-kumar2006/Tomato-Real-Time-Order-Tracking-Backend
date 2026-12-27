@@ -43,6 +43,10 @@ model Order {
   rider Actor? @relation("rider", fields:[riderId], references:[id], onDelete:Restrict)
   total Int
   dropoff Json
+  batchId String? @db.Uuid
+  batchStop Int?
+  @@unique([batchId,batchStop])
+  @@index([restaurantId,status,riderId])
   status Status @default(PLACED)
   paidAt DateTime?
   createdAt DateTime @default(now())
@@ -107,6 +111,8 @@ model Offer {
   state OfferState @default(OPEN)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   expiresAt DateTime @default(dbgenerated("(clock_timestamp() + interval '30 seconds')")) @db.Timestamptz(3)
+  surge Boolean @default(false)
+  searchRadius Int?
   acceptedAt DateTime? @db.Timestamptz(3)
   @@index([riderId,state,expiresAt])
   @@index([orderId,createdAt])

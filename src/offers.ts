@@ -1,3 +1,5 @@
+import {limit} from './limits.js'
+import {pairReady} from './routes.js'
 import {changed} from './tracking.js'
 import {Router,type RequestHandler} from 'express'
 import {z} from 'zod'
@@ -16,7 +18,7 @@ async function active(tx:Tx,riderId:string){
 }
 
 // null means stop. undefined means expand the radius and retry.
-export function makeOffer(db:PrismaClient,orderId:string,nearest:string[]){
+export function makeOffer(db:PrismaClient,orderId:string,nearest:string[],policy?:{surge:boolean,searchRadius:number}){
   return db.$transaction(async tx=>{
     if(!await lockReady(tx,orderId))return null
     await tx.$executeRaw`UPDATE "Offer" SET state='EXPIRED'
@@ -42,13 +44,13 @@ export function makeOffer(db:PrismaClient,orderId:string,nearest:string[]){
     // Re-read after locking: another worker may have committed during selection.
     const pending=await tx.offer.count({where:{riderId:rider.id,state:'OPEN',expiresAt:{gt:new Date()}}})
     if(await active(tx,rider.id)+pending>=rider.capacity)return undefined
-    return tx.offer.create({data:{orderId,riderId:rider.id}})
+    return tx.offer.create({data:{orderId,riderId:rider.id,...policy}})
   })
 }
 
 class Conflict extends Error {}
 async function accept(db:PrismaClient,orderId:string,riderId:string,id:string){
-  await db.$transaction(async tx=>{
+  return db.$transaction(async tx=>{
     // Match the worker's lock order. Any failed condition rolls back the whole claim.
     if(!await lockReady(tx,orderId))throw new Conflict()
     const [rider]=await tx.$queryRaw<{capacity:number}[]>`
@@ -62,6 +64,7 @@ async function accept(db:PrismaClient,orderId:string,riderId:string,id:string){
     if(won!==1)throw new Conflict()
     const updated=await tx.order.updateMany({where:{id:orderId,riderId:null,status:'READY'},data:{riderId}})
     if(updated.count!==1)throw new Conflict()
+    return rider.capacity>1?pairReady(tx,riderId,orderId):null
   },{isolationLevel:'ReadCommitted',maxWait:10000})
 }
 
@@ -72,7 +75,25 @@ export function offerRoutes(db:PrismaClient,secret:string){
     next()
   }
   const checks=[guard(secret,['rider']),owner]
-  router.get('/:id/offers',...checks,async(_,res)=>{
+  router.get('/:id/route',...checks,limit('route',180),async(_,res)=>{
+    const rows=await db.order.findMany({where:{riderId:res.locals.actor.id,status:{in:['READY','PICKED_UP']}},
+      select:{id:true,batchId:true,batchStop:true,restaurantId:true,restaurant:{select:{lat:true,lng:true}},dropoff:true,status:true},
+      orderBy:[{batchId:'asc'},{batchStop:'asc'},{id:'asc'}]})
+    const groups=new Map<string,typeof rows>()
+    for(const row of rows){
+      const key=row.batchId??row.id
+      const group=groups.get(key)??[]
+      group.push(row)
+      groups.set(key,group)
+    }
+    res.set('Cache-Control','no-store').json({routes:[...groups.values()].map(group=>({
+      batch_id:group[0].batchId,
+      pickup:{restaurant_id:group[0].restaurantId,...group[0].restaurant,
+        order_ids:group.filter(o=>o.status==='READY').map(o=>o.id)},
+      stops:group.map(o=>({order_id:o.id,sequence:o.batchStop??1,dropoff:o.dropoff,status:o.status}))
+    }))})
+  })
+  router.get('/:id/offers',...checks,limit('offers',1200),async(_,res)=>{
     const riderId:string=res.locals.actor.id
     const offers=await db.$queryRaw`
       SELECT id AS offer_id,"orderId" AS order_id FROM "Offer"
@@ -80,15 +101,16 @@ export function offerRoutes(db:PrismaClient,secret:string){
       ORDER BY "expiresAt",id`
     res.set('Cache-Control','no-store').json({offers})
   })
-  router.post('/:id/offers/:offerId/accept',...checks,async(req,res)=>{
+  router.post('/:id/offers/:offerId/accept',...checks,limit('accept',240),async(req,res)=>{
     const parsed=z.string().uuid().safeParse(req.params.offerId)
     if(!parsed.success)return fail(res,400,'INVALID_INPUT','Expected offer UUID')
     const offer=await db.offer.findUnique({where:{id:parsed.data}})
     if(!offer)return fail(res,404,'NOT_FOUND','Unknown offer')
     if(offer.riderId!==res.locals.actor.id)return fail(res,403,'FORBIDDEN','Offer belongs to another rider')
     try {
-      await accept(db,offer.orderId,offer.riderId,offer.id)
+      const paired=await accept(db,offer.orderId,offer.riderId,offer.id)
       changed(offer.orderId)
+      if(paired)changed(paired)
       res.json({offer_id:offer.id,order_id:offer.orderId,rider_id:offer.riderId})
     } catch(err){
       if(err instanceof Conflict)return fail(res,409,'OFFER_UNAVAILABLE','Offer closed, expired or capacity reached')

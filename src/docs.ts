@@ -48,13 +48,19 @@ const orderPaths={
 }
 export function spec(enabled:boolean){
   return {
-    openapi:'3.0.3',info:{title:'Tomato Live',version:'0.5.0'},
+    openapi:'3.0.3',info:{title:'Tomato Live',version:'1.0.0',description:'Separate per-actor budgets for checkout, transitions, support and rider traffic. Evaluation provisioning uses a shared budget. On 429 wait Retry-After seconds.'},
     components:{securitySchemes:{bearer:{type:'http',scheme:'bearer',bearerFormat:'JWT'}}},
     paths:{
       ...orderPaths,
       '/api/orders/{id}/track':{get:{security,summary:'Owner or admin SSE stream',
         description:'Snapshot on every connection, then status, location and eta. Heartbeats every 20 seconds. EventSource may pass token in the query.',
         parameters:[orderId],responses:{200:{description:'Tracking stream',content:{'text/event-stream':{schema:str}}},default:error}}},
+      '/api/restaurants/{id}/dispatch':{get:{security,summary:'Restaurant or admin. Current demand and available slots within 1 km',parameters:[orderId],
+        responses:{200:success(obj({waiting:{type:'integer'},free_slots:{type:'integer'},surge:{type:'boolean'},initial_radius_m:{type:'integer'},surge_offers:{type:'integer'}})),429:error,default:error}}},
+      '/api/riders/{id}/route':{get:{security,summary:'Rider only. Shared pickup and suggested delivery sequence',parameters:[orderId],
+        responses:{200:success(obj({routes:list(obj({batch_id:{...id,nullable:true},
+          pickup:obj({restaurant_id:id,lat:{type:'number'},lng:{type:'number'},order_ids:list(id)}),
+          stops:list(obj({order_id:id,sequence:{type:'integer'},dropoff:point,status}))}))})),429:error,default:error}}},
       '/api/riders/{id}/offers':{get:{security,summary:'List your live dispatch offers',parameters:[orderId],
         responses:{200:success(obj({offers:list(obj({offer_id:id,order_id:id}))})),default:error}}},
       '/api/riders/{id}/offers/{offerId}/accept':{post:{security,summary:'Claim before the 30 second cutoff',

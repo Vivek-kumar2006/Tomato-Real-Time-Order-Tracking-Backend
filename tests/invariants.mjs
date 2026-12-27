@@ -7,6 +7,10 @@ try {
     WHERE o.status IN ('READY','PICKED_UP') GROUP BY a.id
     HAVING a.role <> 'rider' OR count(*) > a.capacity
     UNION ALL
+    SELECT 'broken batch', "batchId" FROM "Order" WHERE "batchId" IS NOT NULL
+      GROUP BY "batchId" HAVING count(*)<>2 OR count(DISTINCT "riderId")<>1
+        OR count(DISTINCT "restaurantId")<>1 OR count(DISTINCT "batchStop")<>2
+    UNION ALL
     SELECT 'duplicate', "orderId" FROM "Offer" WHERE state IN ('OPEN','ACCEPTED')
       GROUP BY "orderId" HAVING count(*)>1
     UNION ALL

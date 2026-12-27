@@ -1,3 +1,5 @@
+import {limit} from './limits.js'
+import {priorStop} from './routes.js'
 import {runTools} from './supportRouter.js'
 import {Router,json} from 'express'
 import {z} from 'zod'
@@ -9,7 +11,7 @@ import {eta} from './tracking.js'
 const input=z.object({order_id:z.string().uuid(),question:z.string().trim().min(1).max(500)}).strict()
 export function support(db:PrismaClient,redis:Redis,keys:string[],secret:string){
   const router=Router()
-  router.post('/ask',guard(secret,['customer','admin']),json({limit:'16kb'}),async(req,res)=>{
+  router.post('/ask',guard(secret,['customer','admin']),limit('support',30),json({limit:'16kb'}),async(req,res)=>{
     const parsed=input.safeParse(req.body)
     if(!parsed.success)return fail(res,400,'INVALID_INPUT','Expected order_id and question')
     const actor=res.locals.actor
@@ -25,7 +27,7 @@ export function support(db:PrismaClient,redis:Redis,keys:string[],secret:string)
     }
     const closed=['CANCELLED','DELIVERED'].includes(o.status)
     const position=o.riderId&&!closed?await getPosition(o.riderId):null
-    const seconds=eta(o,position)
+    const seconds=eta({...o,via:await priorStop(db,o)},position)
     const stage=closed?'CLOSED':!o.paidAt?'PAYMENT_PENDING':
       o.status==='PLACED'?'RESTAURANT_CONFIRMATION':o.status==='ACCEPTED'?'PREPARATION':
       !o.riderId?'AWAITING_RIDER':!position?'STALE_LOCATION':

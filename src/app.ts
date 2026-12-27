@@ -1,3 +1,5 @@
+import {limit} from './limits.js'
+import {pressure} from './surge.js'
 import {support} from './support.js'
 import {tracking} from './tracking.js'
 import type {Redis} from 'ioredis'
@@ -24,6 +26,7 @@ export type Actor={id:string,role:Role,lat:number,lng:number,capacity:number|nul
 
 export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Promise<void>,services?:{db:PrismaClient,webhookSecret:string,locations:Locations,redis:Redis}){
   const app=express()
+  app.locals.rateStore=services?.redis
   app.disable('x-powered-by')
   app.get('/health',async(_,res)=>{
     try{
@@ -36,10 +39,13 @@ export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Pro
   app.use('/docs',swagger.serve,swagger.setup(document))
   app.get('/api/me',guard(secret,roles),(_,res)=>{res.json(res.locals.actor)})
 
-  if(enabled) app.post('/api/eval/actors',express.json({limit:'16kb'}),async(req,res)=>{
+  if(enabled) app.post('/api/eval/actors',express.json({limit:'16kb'}),(req,res,next)=>{
     const parsed=input.safeParse(req.body)
     if(!parsed.success) return fail(res,400,'INVALID_INPUT',parsed.error.issues[0].message)
-    const data=parsed.data
+    req.body=parsed.data
+    next()
+  },limit('eval',10000),async(req,res)=>{
+    const data:z.infer<typeof input>=req.body
     const rows:Actor[]=[]
     function group(role:Exclude<Role,'admin'>,size:number){
       return Array.from({length:size},()=>{
@@ -55,6 +61,17 @@ export function createApp(secret:string,enabled:boolean,save:(rows:Actor[])=>Pro
     res.set('Cache-Control','no-store').json(result)
   })
   if(services){
+    app.get('/api/restaurants/:id/dispatch',guard(secret,['restaurant','admin']),limit('pressure',120),async(req,res)=>{
+      const actor=res.locals.actor
+      if(!z.string().uuid().safeParse(req.params.id).success)return fail(res,400,'INVALID_INPUT','Expected restaurant UUID')
+      if(actor.role!=='admin'&&actor.id!==req.params.id)return fail(res,403,'FORBIDDEN','Use your own restaurant')
+      const shop=await services.db.actor.findFirst({where:{id:req.params.id,role:'restaurant'}})
+      if(!shop)return fail(res,404,'NOT_FOUND','Restaurant missing')
+      const nearby=await services.locations.nearby(shop,1000)
+      const stats=await pressure(services.db,shop.id,nearby.map(r=>r.id))
+      const surgeOffers=await services.db.offer.count({where:{order:{restaurantId:shop.id},surge:true}})
+      res.json({...stats,surge_offers:surgeOffers})
+    })
     app.use('/api/support',support(services.db,services.redis,services.locations.keys,secret))
     app.get('/',(_,res)=>{res.redirect('/docs/')})
     app.use('/api/orders',tracking(services.db,services.redis,services.locations.keys,secret))

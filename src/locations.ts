@@ -1,3 +1,4 @@
+import {limit} from './limits.js'
 import {moved} from './tracking.js'
 import type {Redis} from 'ioredis'
 import {Router,json,type RequestHandler} from 'express'
@@ -65,7 +66,7 @@ export function riderRoutes(store:Locations,secret:string){
     if(req.params.id!==res.locals.actor.id) return fail(res,403,'FORBIDDEN','Use your own rider ID')
     next()
   }
-  const checks=[guard(secret,['rider']),owner,json({limit:'16kb'})]
+  const checks=[guard(secret,['rider']),owner,limit('location',120),json({limit:'16kb'})]
   router.post('/:id/location',...checks,async(req,res)=>{
     const p=position.safeParse(req.body)
     if(!p.success) return fail(res,400,'INVALID_INPUT','Expected lat within ±85.05112878 and lng within ±180')

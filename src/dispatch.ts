@@ -1,3 +1,4 @@
+import {searchPolicy} from './surge.js'
 import {Queue,Worker} from 'bullmq'
 import type {PrismaClient} from '@prisma/client'
 import type {Locations} from './locations.js'
@@ -15,13 +16,15 @@ export function startDispatch(db:PrismaClient,locations:Locations,url:string){
   const queue=new Queue<Task>(name,{connection,defaultJobOptions:{
     attempts:5,backoff:{type:'exponential',delay:500},removeOnComplete:true,removeOnFail:true
   }})
+  const policyFor=searchPolicy(db)
   const worker=new Worker<Task>(name,async job=>{
     const {orderId,attempt}=job.data
     const o=await db.order.findUnique({where:{id:orderId},include:{restaurant:true}})
     if(!o||o.status!=='READY'||o.riderId)return
-    const radius=Math.min(16000,1000*2**Math.min(attempt,4))
-    const candidates=await locations.nearby({lat:o.restaurant.lat,lng:o.restaurant.lng},radius)
-    const result=await makeOffer(db,orderId,candidates.map(c=>c.id))
+    const local=await locations.nearby(o.restaurant,1000)
+    const policy=await policyFor(o.restaurantId,local.map(c=>c.id),attempt)
+    const candidates=policy.searchRadius===1000?local:await locations.nearby(o.restaurant,policy.searchRadius)
+    const result=await makeOffer(db,orderId,candidates.map(c=>c.id),policy)
     if(result===null)return
     const delay=result?Math.max(10,result.expiresAt.getTime()-Date.now()):Math.min(5000,500*(attempt+1))
     const task={orderId,attempt:Math.min(4,attempt+1)}
